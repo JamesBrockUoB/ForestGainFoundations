@@ -86,8 +86,195 @@ def make_renderer(px, sources, name):
     ), f"{bands[0]}/{bands[min(1, len(bands) - 1)]}"
 
 
+def select_diagram_indices(
+    n_tiles: int, n_rows: int, chosen_ids: list[str] | None, tile_dirs: list[Path]
+):
+    """Pick n_rows indices evenly spaced across tiles (or matching explicit tile IDs)."""
+    if chosen_ids:
+        name_to_idx = {p.name: idx for idx, p in enumerate(tile_dirs)}
+        missing = [tid for tid in chosen_ids if tid not in name_to_idx]
+        if missing:
+            raise ValueError(f"Requested tile IDs not found: {missing}")
+        return [name_to_idx[tid] for tid in chosen_ids[:n_rows]]
+
+    if n_tiles <= n_rows:
+        return list(range(n_tiles))
+    return np.linspace(0, n_tiles - 1, n_rows, dtype=int).tolist()
+
+
+def build_poster_diagram(
+    records: list[dict],
+    years,
+    show: list[str],
+    threshold: float,
+    out_path: Path,
+    title: str = "Forest Gain Predictions Across Time",
+    transparent: bool = True,
+):
+    """Render a multi-row poster diagram:
+    [start_year sources] -> [...] -> [end_year sources] -> [Ground Truth | Pred Prob | Pred Mask]
+    """
+    n_rows = len(records)
+    n_src = len(show)
+
+    # Column layout:
+    # 0 .. n_src-1               : first year per source
+    # n_src                      : "..." ellipsis separator
+    # n_src+1 .. 2*n_src         : last year per source
+    # 2*n_src+1, 2*n_src+2, +3   : Ground Truth, Pred Prob, Pred Mask
+    ellipsis_col = n_src
+    end_start_col = n_src + 1
+    gt_col = 2 * n_src + 1
+    prob_col = 2 * n_src + 2
+    pred_col = 2 * n_src + 3
+    ncols = pred_col + 1
+
+    width_ratios = (
+        [1.0] * n_src
+        + [0.28]  # narrow column for "..."
+        + [1.0] * n_src
+        + [1.0, 1.0, 1.0]
+    )
+
+    fig, axes = plt.subplots(
+        n_rows,
+        ncols,
+        figsize=(2.7 * sum(width_ratios), 2.55 * n_rows + 1.15),
+        gridspec_kw={"width_ratios": width_ratios, "wspace": 0.08, "hspace": 0.14},
+    )
+    if n_rows == 1:
+        axes = axes[np.newaxis, :]
+
+    first_yr = years[0] if years else "Start"
+    last_yr = years[-1] if years else "End"
+
+    prob_im = None
+    for r, rec in enumerate(records):
+        px = rec["px"]
+        probs = rec["probs"]
+        gt = rec["gt"]
+        pred = rec["pred"]
+        valid = rec["valid"]
+        tid = rec["tid"]
+        m = rec["metrics"]
+
+        renderers = {name: make_renderer(px, rec["sources"], name) for name in show}
+
+        # Start year columns
+        for c_idx, name in enumerate(show):
+            renderer, desc = renderers[name]
+            ax = axes[r, c_idx]
+            ax.imshow(renderer(0))
+            if r == 0:
+                ax.set_title(
+                    f"{first_yr} {name.upper()}\n({desc})",
+                    fontsize=10,
+                    fontweight="bold",
+                    pad=6,
+                )
+
+        # Ellipsis column ("...")
+        ax_dots = axes[r, ellipsis_col]
+        ax_dots.text(
+            0.5,
+            0.5,
+            "···",
+            ha="center",
+            va="center",
+            fontsize=20,
+            fontweight="bold",
+            color="#555555",
+            transform=ax_dots.transAxes,
+        )
+        if r == 0:
+            ax_dots.set_title("⋮", fontsize=10, color="#555555", pad=6)
+
+        # End year columns
+        for c_idx, name in enumerate(show):
+            renderer, desc = renderers[name]
+            ax = axes[r, end_start_col + c_idx]
+            ax.imshow(renderer(-1))
+            if r == 0:
+                ax.set_title(
+                    f"{last_yr} {name.upper()}\n({desc})",
+                    fontsize=10,
+                    fontweight="bold",
+                    pad=6,
+                )
+
+        # Ground Truth mask
+        ax_gt = axes[r, gt_col]
+        ax_gt.imshow(gt & valid, cmap="gray", vmin=0, vmax=1)
+        if r == 0:
+            ax_gt.set_title(
+                "Ground Truth\n(Gain)", fontsize=10, fontweight="bold", pad=6
+            )
+
+        # Predicted probability map
+        ax_pb = axes[r, prob_col]
+        prob_display = np.where(valid, probs, np.nan)
+        prob_im = ax_pb.imshow(prob_display, cmap="viridis", vmin=0.0, vmax=1.0)
+        if r == 0:
+            ax_pb.set_title(
+                "Predicted Prob.\n(0.0 – 1.0)", fontsize=10, fontweight="bold", pad=6
+            )
+
+        # Binary predicted mask
+        ax_pr = axes[r, pred_col]
+        ax_pr.imshow(pred & valid, cmap="gray", vmin=0, vmax=1)
+        if r == 0:
+            ax_pr.set_title(
+                f"Predicted Mask\n(p > {threshold:g})",
+                fontsize=10,
+                fontweight="bold",
+                pad=6,
+            )
+
+        # Row label on the left of the first column
+        axes[r, 0].text(
+            -0.06,
+            0.5,
+            f"{tid}\nIoU {m['iou']:.2f} | F1 {m['f1']:.2f}",
+            ha="right",
+            va="center",
+            fontsize=8.5,
+            fontweight="bold",
+            transform=axes[r, 0].transAxes,
+        )
+
+        for ax in axes[r]:
+            ax.set_xticks([])
+            ax.set_yticks([])
+            for spine in ax.spines.values():
+                spine.set_visible(False)
+
+    if title:
+        fig.suptitle(title, fontsize=13.5, fontweight="bold", y=1.01)
+
+    if prob_im is not None:
+        cbar_ax = fig.add_axes([0.92, 0.14, 0.014, 0.70])
+        cbar = fig.colorbar(prob_im, cax=cbar_ax)
+        cbar.set_label("Gain Probability", fontsize=9.5, fontweight="bold")
+        cbar.ax.tick_params(labelsize=8.5)
+
+    plt.savefig(out_path, dpi=300, bbox_inches="tight", transparent=transparent)
+    plt.close(fig)
+    print(f"Saved poster diagram to {out_path}")
+
+
 def main(
-    ckpt, test_root, out_dir, threshold=0.5, max_plots=20, crop_size=None, show=None
+    ckpt,
+    test_root,
+    out_dir,
+    threshold=0.5,
+    max_plots=20,
+    crop_size=None,
+    show=None,
+    poster_diagram=False,
+    n_rows=5,
+    tiles=None,
+    diagram_title="Forest Gain Predictions Across Time",
+    transparent=True,
 ):
     out = Path(out_dir)
     (out / "tifs").mkdir(parents=True, exist_ok=True)
@@ -124,6 +311,11 @@ def main(
     ds = MultiTemporalGainDataset(
         tile_dirs, sources=sources, crop_size=crop_size, years=checkpoint_years(ckpt)
     )
+
+    diagram_indices = set(
+        select_diagram_indices(len(tile_dirs), n_rows, tiles, tile_dirs)
+    )
+    diagram_records_by_idx = {}
 
     for i, tile_dir in enumerate(tile_dirs):
         tid = tile_dir.name
@@ -178,6 +370,18 @@ def main(
         with rasterio.open(mask_path, "w", **prof) as dst:
             dst.write((pred & valid).astype(np.uint8), 1)
 
+        if i in diagram_indices:
+            diagram_records_by_idx[i] = {
+                "tid": tid,
+                "px": s["pixels"].numpy(),
+                "probs": probs,
+                "sources": sources,
+                "gt": gt,
+                "pred": pred,
+                "valid": valid,
+                "metrics": tile_metrics,
+            }
+
         # 4. Diagnostic plots: start/end imagery for each chosen source, then label/prob/pred
         if i < max_plots:
             px = s["pixels"].numpy()
@@ -217,6 +421,22 @@ def main(
             plt.savefig(out / "plots" / f"{tid}.png", dpi=100)
             plt.close(fig)
 
+    if poster_diagram:
+        ordered_records = [
+            diagram_records_by_idx[idx]
+            for idx in select_diagram_indices(len(tile_dirs), n_rows, tiles, tile_dirs)
+            if idx in diagram_records_by_idx
+        ]
+        build_poster_diagram(
+            records=ordered_records,
+            years=ds.years,
+            show=show,
+            threshold=threshold,
+            out_path=out / "poster_predictions_5rows.pdf",
+            title=diagram_title,
+            transparent=transparent,
+        )
+
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
@@ -234,6 +454,33 @@ if __name__ == "__main__":
         help="which of the model's training sources to display next to the results "
         "(e.g. s2, s1, tessera; several allowed). Default: s2 if the model used it, else its first source.",
     )
+    p.add_argument(
+        "--poster_diagram",
+        action="store_true",
+        help="Generate a multi-row poster diagram showing start year, '...', end year, and predictions.",
+    )
+    p.add_argument(
+        "--n_rows",
+        type=int,
+        default=5,
+        help="Number of tile rows in the poster diagram (default: 5).",
+    )
+    p.add_argument(
+        "--tiles",
+        nargs="+",
+        default=None,
+        help="Optional explicit tile directory names (e.g. tile_001 tile_010) for the poster diagram.",
+    )
+    p.add_argument(
+        "--diagram_title",
+        default="Forest Gain Predictions Across Time",
+        help="Title displayed at the top of the poster diagram.",
+    )
+    p.add_argument(
+        "--no_transparent",
+        action="store_true",
+        help="Use a solid white background instead of transparent for the poster diagram.",
+    )
 
     a = p.parse_args()
 
@@ -245,4 +492,9 @@ if __name__ == "__main__":
         max_plots=a.max_plots,
         crop_size=a.crop_size,
         show=a.show,
+        poster_diagram=a.poster_diagram,
+        n_rows=a.n_rows,
+        tiles=a.tiles,
+        diagram_title=a.diagram_title,
+        transparent=not a.no_transparent,
     )

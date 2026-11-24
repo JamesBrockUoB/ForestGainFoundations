@@ -54,16 +54,11 @@ ground_truth_masks/
 
 *ModelDev/analysis*
 
-*analysis_results*
-
 index_stats.json
 
-shap_analysis/
-
-shap_out/
-
-shap_grouped_results/
+feature_analysis/
 
 holdout_visualisations/
 
-feature_space_exploration/
+
+

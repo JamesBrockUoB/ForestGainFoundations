@@ -24,6 +24,10 @@ LOSS_NAMES = tuple(RECIPES)
 # How the BCE / focal term's per-pixel contributions are re-weighted. Only recipes containing "bce" or "focal" support ohem / hardness.
 REWEIGHTS = ("none", "ohem", "hardness")
 
+DEPRECATED_LOSS_KEYS = {
+    "lovasz_per_image",
+}
+
 
 @dataclass(frozen=True)
 class TverskyConfig:
@@ -77,7 +81,7 @@ class HardnessConfig:
 
 @dataclass(frozen=True)
 class LossConfig:
-    name: str = "bce_focal"
+    name: str = "bce"
     confidence: str = (
         "hard"  # 'soft': gain pixels count with their confidence weight (validation metrics too)
     )
@@ -123,12 +127,11 @@ class LossConfig:
         return dataclasses.asdict(self)
 
     @classmethod
-    def from_dict(cls, d: dict) -> "LossConfig":
-        d = dict(d)
-        for key, sub in _SECTIONS.items():
-            if isinstance(d.get(key), dict):
-                d[key] = sub(**d[key])
-        return cls(**d)
+    def from_dict(cls, d: dict):
+        if not d:
+            return cls()
+        cleaned = {k: v for k, v in d.items() if k not in DEPRECATED_LOSS_KEYS}
+        return cls(**cleaned)
 
     def with_overrides(self, opts: Iterable[str] | None) -> "LossConfig":
         """Apply ['tversky.alpha=0.7', 'focal.gamma=3', ...]."""
@@ -139,14 +142,6 @@ class LossConfig:
                 raise ValueError(f"loss option '{opt}' must look like key=value")
             cfg = _set(cfg, key.split("."), raw)
         return cfg
-
-
-_SECTIONS = {
-    "tversky": TverskyConfig,
-    "focal": FocalConfig,
-    "ohem": OhemConfig,
-    "hardness": HardnessConfig,
-}
 
 
 def parse_value(raw: str):
