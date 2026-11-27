@@ -49,6 +49,7 @@ class Settings:
     aoi_checkpoint_path: Path = field(default_factory=Path)
     strata_ratios_path: Path = field(default_factory=Path)
     stream_suffix: str = ""
+    drive_folder: str = ""
     log_dir: Path = field(
         default_factory=lambda: Path(__file__).resolve().parent / "logs"
     )
@@ -202,12 +203,8 @@ class Settings:
         return self.tile_pixels * self.scale
 
     @property
-    def hpc_path_full_year(
-        self,
-    ) -> str | None:  # un-suffixed location of the full-year tiles
-        return (
-            f"{self.hpc_remote}/{self.base_drive_folder}" if self.hpc_remote else None
-        )
+    def hpc_path(self) -> str | None:  # follows IMAGERY_SEASON
+        return f"{self.hpc_remote}/{self.drive_folder}" if self.hpc_remote else None
 
 
 settings = Settings()

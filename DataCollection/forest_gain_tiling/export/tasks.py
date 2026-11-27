@@ -337,8 +337,8 @@ def process_tile(
     try:
         if local_output:
             output_dir = get_local_output_dir(tile_id)
-            dest_root = str(output_dir.parent)
-            full_year_root = str(_local_root(season_suffix=False))
+            dest_root = settings.hpc_path
+            full_year_root = f"{settings.hpc_remote}/{settings.base_drive_folder}"
         else:
             if not settings.hpc_path:
                 raise RuntimeError("HPC_PATH is not configured")
@@ -523,8 +523,9 @@ def process_tile(
             # This needs one rclone/SFTP process rather than one connection per
             # AEE year, and avoids accidentally excluding split AEE files.
             if (
-                any(category == "embeddings" for category, _ in split_outputs)
+                reused_aee
                 or present_years
+                or any(category == "embeddings" for category, _ in split_outputs)
             ):
                 if not rclone_push(
                     str(output_dir / "embeddings"),
