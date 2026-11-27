@@ -10,6 +10,7 @@ import ee
 import numpy as np
 from config import settings
 from enums import ESRI_RAW_VALUES, ESRI_REMAPPED_VALUES, DWClass, ESRIClass
+from export.composites import imagery_window
 from filtering.gain_rule import gain_rule, min_delta
 from gee_datasets.registry import Datasets
 from rasterio.io import MemoryFile
@@ -472,6 +473,16 @@ def _compute_tile_metadata(
 
         metadata: dict[str, Any] = {
             "tile_id": tile["tile_id"],
+            "imagery": {
+                "sentinel_season": settings.imagery_season,
+                "sentinel_windows": {
+                    str(year): {"start": start, "end": end}
+                    for year in settings.years
+                    for start, end in [imagery_window(year)]
+                },
+                "alphaearth_foundations": "annual_precomputed",
+                "tessera": "annual_precomputed",
+            },
             "biome": tile.get("biome"),
             "region": tile.get("region"),
             "country": tile.get("country"),

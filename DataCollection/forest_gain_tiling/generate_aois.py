@@ -24,15 +24,15 @@ Usage
   USE_HPC=1 NUM_WORKERS=2 sbatch submit_aoi_generation.sh
 
 The script resumes from its checkpoint and writes:
-  data/aois/valid_aois.json
-  data/aois/rejected_aois.json
+  data/aois/valid_aois.json (full-year) or valid_aois_leaf_on.json
+  data/aois/rejected_aois.json (full-year) or rejected_aois_leaf_on.json
 
 Validity checks
 ---------------
   • Land coverage
   • ≥1% Dynamic World vegetation (at the END year, checking for sufficient vegetation by end of study period)
-  • S2: pixel coverage (cloud+snow masked, ≥ min_s1_observations clear
-    observations, full year) ≥ MIN_IMAGERY_FRACTION, every year
+  • S2: pixel coverage (cloud+snow masked) ≥ MIN_IMAGERY_FRACTION, every year,
+    over the configured imagery season
   • S1: ≥ settings.min_s1_observations qualifying acquisitions, every year
   • ≥0.1% forest gain pixels between the start and end year. A gain pixel has
     start cover < non_tree_threshold_frac and, per GAIN_RULE, either end cover
@@ -73,9 +73,9 @@ YEARS = (2017, 2024)
 
 YEAR_START, YEAR_END = YEARS
 
-OUTPUT_FILE = PROJECT_ROOT / OUTPUT_DIR / "aois/valid_aois.json"
-REJECTED_OUTPUT_FILE = PROJECT_ROOT / OUTPUT_DIR / "aois/rejected_aois.json"
-CHECKPOINT = PROJECT_ROOT / OUTPUT_DIR / "aois/aoi_filter_checkpoint.json"
+OUTPUT_FILE = settings.valid_aois_path
+REJECTED_OUTPUT_FILE = settings.rejected_aois_path
+CHECKPOINT = settings.aoi_checkpoint_path
 
 OUTPUT_FILE.parent.mkdir(parents=True, exist_ok=True)
 
@@ -344,7 +344,7 @@ def build_year_sensor_masks_combined(
     batch_geom, year_start=YEAR_START, year_end=YEAR_END
 ):
     """
-    Combined multi-band S2 coverage image: one band per year
+    Combined multi-band configured-season S2 coverage image: one band per year
     (s2_<year>), each built once against the batch-wide geometry using the
     shared composites.s2_availability (scene prefilter, Cloud Score+ and
     snow masking). Bands are reduced together in a single reduceRegions call downstream

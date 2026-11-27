@@ -43,8 +43,17 @@ from tiling.grid import crs_transform, tile_geom
 load_dotenv(dotenv_path=Path(__file__).resolve().parent.parent.parent / ".env")
 
 
+def _local_root(season_suffix: bool = True) -> Path:
+    """Root folder for local tile outputs. leaf_on runs get their own sibling folder
+    (<LOCAL_OUTPUT_DIR>_leaf_on) so they never mix with full-year tiles."""
+    name = os.getenv("LOCAL_OUTPUT_DIR", "test_tiles")
+    if season_suffix:
+        name += settings.stream_suffix
+    return settings.data_dir / name
+
+
 def get_local_output_dir(tile_id: str) -> Path:
-    return settings.data_dir / os.getenv("LOCAL_OUTPUT_DIR", "test_tiles") / tile_id
+    return _local_root() / tile_id
 
 
 def get_tessera_scratch_dir() -> Path:
@@ -204,6 +213,111 @@ def _verify_tile_outputs(
     return missing
 
 
+def _full_year_tile_id(tile: dict[str, Any]) -> str:
+    """The legacy tile ID covering the exact same projected grid cell."""
+    return f"tile_{tile['xi']}_{tile['yi']}"
+
+
+def _copy_embedding_file(
+    source: str, destination: Path, logger: logging.Logger
+) -> bool:
+    """Copy one cached embedding to the local staging directory without
+    altering the full-year source."""
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if ":" not in source:
+        try:
+            shutil.copy2(source, destination)
+            return destination.is_file() and destination.stat().st_size > 0
+        except OSError as exc:
+            logger.warning(f"cached embedding copy failed: {source}: {exc}")
+            return False
+
+    result = subprocess.run(
+        ["rclone", "copyto", "--size-only", source, str(destination)],
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        logger.warning(
+            f"cached embedding copy failed: {source}: {result.stderr.strip()[:300]}"
+        )
+        return False
+    return destination.is_file() and destination.stat().st_size > 0
+
+
+def _reuse_full_year_embeddings(
+    tile: dict[str, Any],
+    source_root: str,  # root holding the full-year tiles (NOT the leaf_on output root)
+    output_dir: Path,
+    logger: logging.Logger,
+) -> tuple[bool, list[int]]:
+    """Stage annual AEE/TESSERA products from the matching full-year tile.
+
+    Public AEE and TESSERA products are annual, so they are identical inputs
+    for the full-year and leaf-on Sentinel streams.  Reuse is intentionally
+    best-effort: any unavailable source falls back to the normal exporter.
+    """
+    if settings.imagery_season != "leaf_on" or not settings.reuse_full_year_embeddings:
+        return False, []
+
+    source_tile_id = _full_year_tile_id(tile)
+    embeddings_dir = output_dir / "embeddings"
+    aee_names = [f"aee_{year}.tif" for year in settings.years]
+    tessera_names = {year: f"tessera_{year}.tif" for year in settings.years}
+
+    def source_path(name: str) -> str:
+        return f"{source_root}/{source_tile_id}/embeddings/{name}"
+
+    try:
+        aee_available = all(
+            _dest_file_exists(source_root, f"{source_tile_id}/embeddings/{name}")
+            for name in aee_names
+        )
+    except Exception as exc:
+        logger.warning(
+            f"{tile['tile_id']} | could not check full-year AEE cache: {exc}"
+        )
+        aee_available = False
+
+    reused_aee = False
+    if aee_available:
+        copied = [
+            _copy_embedding_file(source_path(name), embeddings_dir / name, logger)
+            for name in aee_names
+        ]
+        reused_aee = all(copied)
+        if not reused_aee:
+            for name in aee_names:
+                (embeddings_dir / name).unlink(missing_ok=True)
+            logger.warning(
+                f"{tile['tile_id']} | full-year AEE copy incomplete; exporting AEE normally"
+            )
+
+    reused_tessera_years: list[int] = []
+    for year, name in tessera_names.items():
+        try:
+            available = _dest_file_exists(
+                source_root, f"{source_tile_id}/embeddings/{name}"
+            )
+        except Exception as exc:
+            logger.warning(
+                f"{tile['tile_id']} | could not check full-year TESSERA {year}: {exc}"
+            )
+            continue
+        if available and _copy_embedding_file(
+            source_path(name), embeddings_dir / name, logger
+        ):
+            reused_tessera_years.append(year)
+
+    if reused_aee or reused_tessera_years:
+        logger.info(
+            f"{tile['tile_id']} | reused full-year embeddings from {source_tile_id}: "
+            f"AEE={'all years' if reused_aee else 'none'}, "
+            f"TESSERA={reused_tessera_years or 'none'}"
+        )
+    return reused_aee, reused_tessera_years
+
+
 def process_tile(
     tile: dict[str, Any],
     ds: Datasets,
@@ -221,6 +335,21 @@ def process_tile(
     rclone_completed = False
 
     try:
+        if local_output:
+            output_dir = get_local_output_dir(tile_id)
+            dest_root = str(output_dir.parent)
+            full_year_root = str(_local_root(season_suffix=False))
+        else:
+            if not settings.hpc_path:
+                raise RuntimeError("HPC_PATH is not configured")
+            output_dir = get_local_output_dir(tile_id)
+            dest_root = settings.hpc_path
+            full_year_root = dest_root
+
+        reused_aee, reused_tessera_years = _reuse_full_year_embeddings(
+            tile, full_year_root, output_dir, logger
+        )
+
         _, _, gain_confidence = build_gain_layer(geom, ds)
         full_valid = s2_all_years_valid(geom, settings.years).selfMask().rename("valid")
 
@@ -229,7 +358,8 @@ def process_tile(
         tasks.update(
             submit_label_exports(geom, ct, full_valid, gain_confidence, tile_id)
         )
-        tasks.update(submit_aee_exports(geom, ct, tile_id))
+        if not reused_aee:
+            tasks.update(submit_aee_exports(geom, ct, tile_id))
 
         submitted_times = {k: time.time() for k in tasks.keys()}
 
@@ -241,15 +371,9 @@ def process_tile(
         )
         logger.info(f"{tile_id} | submitted {len(tasks)} export tasks")
 
-        if local_output:
-            output_dir = get_local_output_dir(tile_id)
-            dest_root = str(output_dir.parent)
-        else:
-            if not settings.hpc_path:
-                raise RuntimeError("HPC_PATH is not configured")
-            output_dir = get_local_output_dir(tile_id)
-            dest_root = settings.hpc_path
-
+        tessera_years_to_fetch = [
+            year for year in settings.years if year not in reused_tessera_years
+        ]
         tessera_scratch = None if local_output else get_tessera_scratch_dir()
         tessera_target_dir = output_dir if local_output else tessera_scratch
 
@@ -269,7 +393,7 @@ def process_tile(
                         tessera_target_dir,
                         logger,
                         cancel_event,
-                        years=settings.years,
+                        years=tessera_years_to_fetch,
                     )
                 except TesseraPermanentError as exc:
                     # Already logged (one line) by the TESSERA layer. The tile can
@@ -311,8 +435,9 @@ def process_tile(
                             f"{tessera_scratch}: {exc}"
                         )
 
-        t_tessera = threading.Thread(target=_run_tessera)
-        t_tessera.start()
+        if tessera_years_to_fetch:
+            t_tessera = threading.Thread(target=_run_tessera)
+            t_tessera.start()
 
         if not _wait_for_all(
             tasks,
@@ -322,7 +447,8 @@ def process_tile(
             cancel_event=cancel_event,
         ):
             # Surface the real reason if TESSERA is what killed the wait.
-            t_tessera.join()
+            if t_tessera is not None:
+                t_tessera.join()
             if tessera_error:
                 raise tessera_error[0]
             raise RuntimeError(
@@ -345,7 +471,8 @@ def process_tile(
             )
         rclone_completed = rclone_ok
 
-        t_tessera.join()
+        if t_tessera is not None:
+            t_tessera.join()
 
         if tessera_error:
             raise tessera_error[0]
@@ -406,10 +533,15 @@ def process_tile(
                 ):
                     raise RuntimeError("failed to push embeddings")
 
+        required_product_keys = list(tasks.keys())
+        if reused_aee:
+            required_product_keys.extend(
+                f"embeddings/aee_{year}" for year in settings.years
+            )
         missing = _verify_tile_outputs(
             tile_id,
             dest_root,
-            expand_product_keys(list(tasks.keys())),
+            expand_product_keys(required_product_keys),
             years=present_years,
         )
         if missing:

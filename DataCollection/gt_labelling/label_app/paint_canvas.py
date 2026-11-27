@@ -13,6 +13,7 @@ import streamlit.components.v1 as components
 from PIL import Image
 
 PAINT_RES = 768  # must match RES in frontend
+ALPHA_MIN = 128  # alpha >= this counts as painted; must match EDGE in frontend
 
 _component = components.declare_component(
     "paint_canvas",
@@ -70,9 +71,14 @@ def decode_paint(data_url):
 
 
 def paint_masks(rgba):
-    """Split green and yellow canvas pixels by nearest configured color."""
+    """Split green and yellow canvas pixels by nearest configured color.
+
+    Only pixels that are at least half opaque count as painted. Anti-aliased
+    fringes and eraser remnants (alpha 1..127) used to count as painted, which
+    grew every shape by ~1px each time a mask was round-tripped.
+    """
     r, g, b, a = (rgba[..., i].astype(np.int32) for i in range(4))
-    painted = a > 0
+    painted = a >= ALPHA_MIN
 
     green_distance = r**2 + (g - 200) ** 2 + b**2
     yellow_distance = (r - 255) ** 2 + (g - 208) ** 2 + b**2

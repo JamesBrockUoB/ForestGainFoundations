@@ -133,6 +133,10 @@ def init_ee() -> None:
 def cmd_plan(args: argparse.Namespace) -> None:
     """Plan phase: generate tiles and add new ones to registry."""
     logger = setup_logging("plan")
+    logger.info(
+        f"Imagery stream: {settings.imagery_season} | "
+        f"registry: {settings.registry_db_path.name}"
+    )
 
     logger.info(f"Loading valid AOIs from {settings.valid_aois_path}…")
     with open(settings.valid_aois_path) as f:
@@ -194,7 +198,7 @@ def cmd_plan(args: argparse.Namespace) -> None:
             total,
         )
         logger.info(
-            f"Cached strata ratios ({total:,} tiles) → " f"data/aois/strata_ratios.json"
+            f"Cached strata ratios ({total:,} tiles) → {settings.strata_ratios_path}"
         )
 
         sz = settings.tile_size_m

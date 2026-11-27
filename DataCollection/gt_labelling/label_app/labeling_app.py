@@ -45,6 +45,8 @@ GEOJSON_PATH = "gain_tiles_10m_combined.geojson"
 CACHE_DIR = Path("./tile_cache")
 LABELS_DIR = Path("./ground_truth_masks")
 QUEUE_PATH = Path("./annotation_queue.csv")
+REJECTED_PATH = Path("./rejected_tiles.csv")  # tiles skipped via "Regenerate this tile"
+DEFAULT_BIN_EDGES = "0, 1, 5, 10, 25, 50, 100"
 PREFETCH_AHEAD = 2
 LABELS_DIR.mkdir(exist_ok=True, parents=True)
 CACHE_DIR.mkdir(exist_ok=True, parents=True)
@@ -432,6 +434,21 @@ def drop_small(mask, min_px):
     return np.isin(lab, np.flatnonzero(sizes >= min_px) + 1)
 
 
+def fill_small_holes(mask, max_px):
+    """Fill fully enclosed background gaps of <= max_px pixels (speckle/pinholes)."""
+    if max_px <= 0 or not mask.any():
+        return mask
+    lab, n = ndimage.label(~mask)
+    if n == 0:
+        return mask
+    sizes = np.bincount(lab.ravel(), minlength=n + 1)
+    border = np.unique(np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]]))
+    small = sizes <= max_px
+    small[0] = False
+    small[border] = False
+    return mask | small[lab]
+
+
 def saved_path(tile_id):
     return LABELS_DIR / f"{tile_id}_gain.npz"
 
@@ -689,6 +706,115 @@ def on_select():
     go_to(st.session_state.tile_select)
 
 
+def load_rejected():
+    if REJECTED_PATH.exists():
+        try:
+            return set(pd.read_csv(REJECTED_PATH)["tile_id"].astype(str))
+        except Exception:
+            return set()
+    return set()
+
+
+def parse_bin_edges(text):
+    edges = sorted({float(x.strip()) for x in text.split(",") if x.strip()})
+    if len(edges) < 2:
+        raise ValueError("Provide at least two numeric bin edges.")
+    return edges
+
+
+def regen_current_tile():
+    """Swap the current tile in the queue for an unused one from the same country and gain band.
+
+    If that band is exhausted, the nearest band in the same country is used. Returns
+    (new_tile_id, message); new_tile_id is None when nothing could be swapped.
+    """
+    cur = st.session_state.selected_tile_id
+    queue = list(st.session_state["queue_ids"])
+    if cur not in queue:
+        return None, "The current tile isn't in the work queue."
+    if tile_status(cur) == 1:
+        return None, "This tile is already saved, so it can't be regenerated."
+
+    gdf = lookup_missing_countries(gdf_projected)
+    try:
+        edges = parse_bin_edges(
+            st.session_state.get("gain_bins_text", DEFAULT_BIN_EDGES)
+        )
+    except ValueError as exc:
+        return None, str(exc)
+
+    gains = pd.to_numeric(gdf["gain_pct"], errors="coerce")
+    band = pd.cut(
+        gains.clip(lower=edges[0], upper=edges[-1]),
+        bins=edges,
+        include_lowest=True,
+        right=True,
+    )
+    codes = band.cat.codes.to_numpy()
+    labels = band.astype(str).to_numpy()
+    tiles = gdf["tile_id"].astype(str).to_numpy()
+    countries = gdf["country"].astype(str).to_numpy()
+
+    hit = np.flatnonzero(tiles == cur)
+    if not len(hit):
+        return None, "Current tile not found in the tile index."
+    i = int(hit[0])
+    country, cur_band = countries[i], int(codes[i])
+    if country.strip().lower() in ("unknown", "", "nan", "none"):
+        return None, "Current tile has no known country."
+    if cur_band < 0:
+        return None, "Current tile has no gain value, so its band is unknown."
+
+    used = set(queue) | SAVED | load_rejected()
+    pool = (countries == country) & (codes >= 0) & ~np.isin(tiles, list(used))
+    if not pool.any():
+        return (
+            None,
+            f"No unused tiles left in {country}, so this tile can't be regenerated.",
+        )
+
+    # same band first, then the nearest band in the same country
+    pick_band = min(set(codes[pool].tolist()), key=lambda b: (abs(b - cur_band), b))
+    j = int(np.random.default_rng().choice(np.flatnonzero(pool & (codes == pick_band))))
+    new_id = str(tiles[j])
+    same_band = pick_band == cur_band
+
+    queue[queue.index(cur)] = new_id
+    set_queue(queue)
+    pd.DataFrame({"tile_id": sorted(load_rejected() | {cur})}).to_csv(
+        REJECTED_PATH, index=False
+    )
+
+    # keep the downloadable sample CSV in step with the queue
+    prev = st.session_state.get("tile_sample_preview")
+    if prev is not None and cur in set(prev["tile_id"]):
+        prev = prev.copy()
+        m = prev["tile_id"] == cur
+        updates = {
+            "tile_id": new_id,
+            "gain_pct": gdf["gain_pct"].iloc[j],
+            "gain_bin": labels[j],
+            "stratum": f"{country} | {labels[j]}",
+        }
+        if not same_band:  # sampling weights no longer apply to a substituted band
+            updates.update(stratum_population=np.nan, sample_probability=np.nan)
+        for k, v in updates.items():
+            if k in prev.columns:
+                if pd.isna(v) and prev[k].dtype.kind in "iu":
+                    prev[k] = prev[k].astype(float)
+                prev.loc[m, k] = v
+        prev = prev.sort_values(["country", "gain_pct"])
+        st.session_state["tile_sample_preview"] = prev
+        st.session_state["tile_sample_csv"] = prev.to_csv(index=False)
+
+    msg = f"Replaced `{cur}` with `{new_id}` ({country}, gain band {labels[j]})."
+    if not same_band:
+        msg += (
+            f" No unused tiles left in band {labels[i]}, so the nearest band was used."
+        )
+    return new_id, msg
+
+
 # Sidebar
 st.sidebar.title("🌲 Tile Navigation")
 st.sidebar.markdown(f"**Total Indexed Tiles:** {len(gdf_projected):,}")
@@ -730,6 +856,24 @@ st.sidebar.selectbox(
     format_func=(lambda t: f"{icons[tile_status(t)]} {t}") if icons else str,
 )
 
+if queue_ids:
+    if st.sidebar.button(
+        "🔄 Regenerate this tile",
+        use_container_width=True,
+        disabled=tile_status(st.session_state.selected_tile_id) == 1,
+        help="Swap the current tile for an unused one from the same country and gain band "
+        "(nearest band if that one is used up). The skipped tile won't be drawn again.",
+    ):
+        new_id, regen_msg = regen_current_tile()
+        if new_id is None:
+            st.sidebar.warning(regen_msg)
+        else:
+            st.session_state["_pending"] = {
+                "selected_tile_id": new_id,
+                "_flash": regen_msg,
+            }
+            st.rerun()
+
 with st.sidebar.expander("🧪 Build a representative annotation sample", expanded=False):
     st.caption("Randomly sample tiles within country x gain-percentage strata.")
     sample_n = st.number_input(
@@ -739,7 +883,9 @@ with st.sidebar.expander("🧪 Build a representative annotation sample", expand
         value=min(100, max(1, len(gdf_projected))),
         step=10,
     )
-    gain_bins_text = st.text_input("Gain % bin edges", "0, 1, 5, 10, 25, 50, 100")
+    gain_bins_text = st.text_input(
+        "Gain % bin edges", DEFAULT_BIN_EDGES, key="gain_bins_text"
+    )
     sample_seed = st.number_input(
         "Random seed", min_value=0, max_value=2_147_483_647, value=42, step=1
     )
@@ -902,6 +1048,13 @@ start_mode = st.sidebar.radio("Start from", start_options, horizontal=True)
 with st.sidebar.expander("Dynamic World thresholds"):
     DW_THR = st.slider("Tree if probability >", 0.0, 1.0, 0.5, 0.05)
     MIN_PX = st.slider("Smallest Dynamic World gain patch to propose (px)", 1, 50, 8)
+    HOLE_PX = st.slider(
+        "Fill enclosed pinholes up to (px)",
+        0,
+        30,
+        4,
+        help="Fills tiny enclosed gaps in the Dynamic World proposal and in the mask when saving. 0 = off.",
+    )
 
 
 def _blend(base, rgb, alpha):
@@ -929,7 +1082,9 @@ def starting_masks(arrays):
     ):
         a, b = arrays[DW_A][0], arrays[DW_B][0]
         valid = np.isfinite(a) & np.isfinite(b)
-        cand = (np.nan_to_num(a) <= DW_THR) & (np.nan_to_num(b) > DW_THR) & valid
+        cand = fill_small_holes(
+            (np.nan_to_num(a) <= DW_THR) & (np.nan_to_num(b) > DW_THR) & valid, HOLE_PX
+        )
         return drop_small(cand, MIN_PX), blank
     return blank, blank
 
@@ -1047,7 +1202,9 @@ def build_dw_overlay(tile_id):
     if arrays.get(DW_A) is not None and arrays.get(DW_B) is not None:
         a, b = arrays[DW_A][0], arrays[DW_B][0]
         valid = np.isfinite(a) & np.isfinite(b)
-        cand = (np.nan_to_num(a) <= DW_THR) & (np.nan_to_num(b) > DW_THR) & valid
+        cand = fill_small_holes(
+            (np.nan_to_num(a) <= DW_THR) & (np.nan_to_num(b) > DW_THR) & valid, HOLE_PX
+        )
         fresh = drop_small(cand, MIN_PX)
 
     fresh = np.asarray(
@@ -1299,7 +1456,9 @@ def canvas_panel():
         visible_gain = green_mask | yellow_mask
         gain_image = Image.fromarray(visible_gain.astype(np.uint8) * 255)
         gain_image = gain_image.resize((SIZE, SIZE), Image.Resampling.BOX)
-        gain = np.asarray(gain_image, dtype=np.uint8) >= 64
+        # majority vote per 256-px cell (>= 50% coverage); the old >= 64 (25%) over-filled
+        gain = np.asarray(gain_image, dtype=np.uint8) >= 128
+        gain = fill_small_holes(gain, HOLE_PX)
 
         # ignore is effectively unused; keep it zeroed to avoid reintroducing stale DW data
         ignore = np.zeros((SIZE, SIZE), dtype=bool)

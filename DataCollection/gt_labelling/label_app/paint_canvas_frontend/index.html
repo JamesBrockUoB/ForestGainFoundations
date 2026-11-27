@@ -98,8 +98,18 @@
             image-rendering: pixelated;
         }
 
+        /* #paint is the editable data layer; #view is what you see (green and DW-yellow get their own opacity) */
         #paint {
-            opacity: .9;
+            visibility: hidden;
+        }
+
+        #view {
+            pointer-events: none;
+        }
+
+        button:disabled {
+            opacity: .4;
+            cursor: default;
         }
 
         #ov,
@@ -146,7 +156,11 @@
             <input type="range" id="size" min="1" max="25" value="6"><span id="sizev">6</span>
         </label>
         <button id="undo" title="Ctrl+Z">↶ Undo</button>
+        <button id="redo" title="Ctrl+Shift+Z or Ctrl+Y">↷ Redo</button>
         <button id="clear">Clear paint</button>
+        <label title="Opacity of the Dynamic World proposal (yellow)">DW opacity
+            <input type="range" id="dwop" min="0" max="100" value="70"><span id="dwopv">70</span>
+        </label>
         <label><input type="checkbox" id="fillshapes" checked> fill polygons / rectangles</label>
         <label id="mirrorctl" style="display:none">mask on 2017
             <input type="range" id="mop" min="0" max="100" value="35">
@@ -169,6 +183,7 @@
         <div id="wrap" class="pane">
             <canvas id="bg"></canvas>
             <canvas id="paint"></canvas>
+            <canvas id="view"></canvas>
             <canvas id="ov"></canvas>
             <canvas id="cur"></canvas>
         </div>
@@ -185,20 +200,21 @@
         const UI_KEY = 'paintCanvasUI';
 
         const $ = id => document.getElementById(id);
-        const bg = $('bg'), paint = $('paint'), ov = $('ov'), wrap = $('wrap');
+        const bg = $('bg'), paint = $('paint'), view = $('view'), ov = $('ov'), wrap = $('wrap');
         const bg2 = $('bg2'), mask2 = $('mask2'), cur = $('cur'), cur2 = $('cur2'), ov2 = $('ov2'), wrap2 = $('wrap2');
-        [bg, paint, ov, bg2, mask2, cur, cur2, ov2].forEach(c => { c.width = RES; c.height = RES; });
+        [bg, paint, view, ov, bg2, mask2, cur, cur2, ov2].forEach(c => { c.width = RES; c.height = RES; });
         const bctx = bg.getContext('2d');
         const b2ctx = bg2.getContext('2d');
         const mctx = mask2.getContext('2d');
         const cctx = cur.getContext('2d'), c2ctx = cur2.getContext('2d');
         const pctx = paint.getContext('2d', { willReadFrequently: true });
         const octx = ov.getContext('2d');
+        const vctx = view.getContext('2d');
         bctx.imageSmoothingEnabled = false;
         b2ctx.imageSmoothingEnabled = false;
 
         let args = {}, token = null, bgSrc = null, bgLeftSrc = null;
-        let undoStack = [], poly = [], drag = null, drawing = false, last = null, cursor = null, nChange = 0;
+        let undoStack = [], redoStack = [], poly = [], drag = null, drawing = false, last = null, cursor = null, nChange = 0;
 
         // ---- tool + brush size live HERE, not in Streamlit --------------------------------------------
         // Streamlit only tells this iframe about widget changes after a full script rerun, so a tool kept in
@@ -207,7 +223,7 @@
         // iframe is ever remounted (e.g. a new tile gets a new component key).
         let stored = null;
         try { stored = JSON.parse(sessionStorage.getItem(UI_KEY) || 'null'); } catch (e) { }
-        const ui = Object.assign({ tool: 'brush', brush: 6 }, stored || {});
+        const ui = Object.assign({ tool: 'brush', brush: 6, dwop: 70 }, stored || {});
         let seeded = !!stored;
         function saveUI() { try { sessionStorage.setItem(UI_KEY, JSON.stringify(ui)); } catch (e) { } }
 
@@ -219,6 +235,8 @@
             });
             $('size').value = ui.brush;
             $('sizev').textContent = ui.brush;
+            $('dwop').value = ui.dwop;
+            $('dwopv').textContent = ui.dwop;
         }
 
         function setTool(t) {
@@ -241,6 +259,13 @@
         document.querySelectorAll('button.tool').forEach(b =>
             b.addEventListener('click', () => { setTool(b.dataset.tool); b.blur(); }));
         $('size').addEventListener('input', e => setSize(e.target.value));
+        // DW opacity lives in the toolbar too, so a DW refresh (new token) never resets it
+        $('dwop').addEventListener('input', e => {
+            ui.dwop = Math.max(0, Math.min(100, Math.round(+e.target.value) || 0));
+            saveUI();
+            syncToolbar();
+            scheduleView();
+        });
         // -------------------------------------------------------------------------------------------------
 
         function currentColor() {
@@ -261,7 +286,19 @@
             });
         }
 
+        function binarize() {
+            const img = pctx.getImageData(0, 0, RES, RES);
+            const d = img.data;
+            for (let i = 3; i < d.length; i += 4) {
+                if (d[i] >= EDGE) d[i] = 255;
+                else { d[i] = 0; d[i - 1] = d[i - 2] = d[i - 3] = 0; }
+            }
+            pctx.putImageData(img, 0, 0);
+        }
+
         function publish(tok = args.token) {
+            binarize();
+            syncHistory();
             syncMirror();
             nChange++;
             send("streamlit:setComponentValue", {
@@ -307,7 +344,7 @@
 
             if (args.token !== token) {
                 token = args.token;
-                undoStack = [];
+                undoStack = []; redoStack = []; syncHistory();
                 poly = [];
                 drag = null;
                 pctx.clearRect(0, 0, RES, RES);
@@ -357,7 +394,7 @@
         }
 
         function scale() { return RES / wrap.clientWidth; }
-        function lineW() { return Math.max(1, ui.brush * scale()); }
+        function lineW() { return Math.max(2, ui.brush * scale()); }
         function pos(e) {
             const r = ov.getBoundingClientRect();
             return [(e.clientX - r.left) * RES / r.width, (e.clientY - r.top) * RES / r.height];
@@ -365,6 +402,7 @@
 
         // ---- 2017 mirror: faded copy of the paint layer + linked hover cursor --------------------------
         function syncMirror() {
+            scheduleView();
             mctx.clearRect(0, 0, RES, RES);
             if (wrap2.style.display === 'none') return;
             mctx.globalAlpha = $('mop').value / 100;
@@ -372,6 +410,27 @@
             mctx.globalAlpha = 1;
         }
         $('mop').addEventListener('input', syncMirror);
+
+        // ---- visible paint layer: green and DW-yellow are shown with separate opacities ---------------
+        const GREEN_ALPHA = 0.9;
+        let viewQueued = false;
+        function scheduleView() {
+            if (viewQueued) return;
+            viewQueued = true;
+            requestAnimationFrame(renderView);
+        }
+        function renderView() {
+            viewQueued = false;
+            const img = pctx.getImageData(0, 0, RES, RES);
+            const d = img.data;
+            const ya = ui.dwop / 100;
+            for (let i = 0; i < d.length; i += 4) {
+                const a = d[i + 3];
+                if (a) d[i + 3] = a * (d[i] >= 128 ? ya : GREEN_ALPHA);   // yellow has R=255, green R=0
+            }
+            vctx.putImageData(img, 0, 0);
+        }
+        // -------------------------------------------------------------------------------------------------
 
         function ring(ctx, p) {
             const s = scale();
@@ -409,13 +468,29 @@
 
         function pushUndo() {
             undoStack.push(pctx.getImageData(0, 0, RES, RES));
+            redoStack = [];
             if (undoStack.length > UNDO_MAX) undoStack.shift();
         }
 
         function doUndo() {
             if (!undoStack.length) return;
+            redoStack.push(pctx.getImageData(0, 0, RES, RES));
+            if (redoStack.length > UNDO_MAX) redoStack.shift();
             pctx.putImageData(undoStack.pop(), 0, 0);
             publish();
+        }
+
+        function doRedo() {
+            if (!redoStack.length) return;
+            undoStack.push(pctx.getImageData(0, 0, RES, RES));
+            if (undoStack.length > UNDO_MAX) undoStack.shift();
+            pctx.putImageData(redoStack.pop(), 0, 0);
+            publish();
+        }
+
+        function syncHistory() {
+            $('undo').disabled = !undoStack.length;
+            $('redo').disabled = !redoStack.length;
         }
 
         function setBrush(erase) {
@@ -633,7 +708,8 @@
 
         document.addEventListener('keydown', e => {
             const k = e.key;
-            if ((e.ctrlKey || e.metaKey) && k.toLowerCase() === 'z') { e.preventDefault(); doUndo(); return; }
+            if ((e.ctrlKey || e.metaKey) && k.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) doRedo(); else doUndo(); return; }
+            if ((e.ctrlKey || e.metaKey) && k.toLowerCase() === 'y') { e.preventDefault(); doRedo(); return; }
             if (e.ctrlKey || e.metaKey || e.altKey) return;
             if (k === 'Enter' && poly.length) closePoly();
             else if (k === 'Escape') { poly = []; drag = null; redrawOverlay(); }
@@ -643,6 +719,7 @@
         });
 
         $('undo').onclick = () => { doUndo(); $('undo').blur(); };
+        $('redo').onclick = () => { doRedo(); $('redo').blur(); };
         $('clear').onclick = () => { pushUndo(); pctx.clearRect(0, 0, RES, RES); publish(); $('clear').blur(); };
     </script>
 </body>

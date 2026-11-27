@@ -132,7 +132,7 @@ def build_ndvi_stats_image(
 
 def build_imagery_stats_image(geom: ee.Geometry, ds: Datasets) -> ee.Image:
     """
-    Bands: s2_<year> per-year availability (cloud+snow masked), and
+    Bands: s2_<year> per-year configured-season availability (cloud+snow masked), and
     gain_valid_frac = gain pixels that are valid in every year.
     """
     per_year = [s2_availability(geom, y) for y in settings.years]

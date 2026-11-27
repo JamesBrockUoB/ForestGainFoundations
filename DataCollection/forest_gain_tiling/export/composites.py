@@ -85,22 +85,29 @@ def _add_ndvi(img: ee.Image) -> ee.Image:
     return img.addBands(img.normalizedDifference(["B8", "B4"]).rename("NDVI"))
 
 
-def _date_range(year: int) -> tuple[str, str]:
+def leaf_on_window(year: int, *, north: bool) -> tuple[str, str]:
+    """Return the inclusive leaf-on period for a calendar year.
+
+    The collection pipeline operates in Europe, so its Sentinel-1 and
+    Sentinel-2 coverage checks and composites use the northern-hemisphere
+    window.
+    """
+    if north:
+        return f"{year}-05-01", f"{year}-10-01"
+    return f"{year}-11-01", f"{year + 1}-04-01"
+
+
+def imagery_window(year: int) -> tuple[str, str]:
+    """Configured Sentinel imagery period for this collection stream."""
+    if settings.imagery_season == "leaf_on":
+        return leaf_on_window(year, north=True)
     return f"{year}-01-01", f"{year + 1}-01-01"
 
 
-def leaf_on_window(year: int, *, north: bool) -> tuple[str, str]:
-    """Leaf-on window: used only by s2_peak_ndvi / s2_ndvi_trend (the
-    cheap viability signal), never for composites or validity."""
-    if north:
-        return f"{year}-05-01", f"{year}-09-30"
-    return f"{year}-11-01", f"{year + 1}-03-31"
-
-
 def s2_availability(geom, year: int, *, snow: bool = True) -> ee.Image:
-    """Full-year per-pixel check: 1 where at least one clear (cloud-masked,
-    and snow-masked if snow=True) S2 observation exists, else 0."""
-    start, end = _date_range(year)
+    """Configured-season per-pixel S2 availability (1=at least one clear,
+    optionally snow-free observation; 0=none)."""
+    start, end = imagery_window(year)
     ic = _masked_s2(geom, start, end, snow=snow).select(settings.s2_check_band)
     return ic.count().gt(0).unmask(0)
 
@@ -117,9 +124,9 @@ def s2_all_years_valid(geom, years) -> ee.Image:
 
 
 def s1_observation_count(tile: ee.Feature, year: int) -> ee.Number:
-    """Acquisition-level S1 observation count for one tile / AOI feature."""
+    """Configured-season S1 acquisition count for one tile / AOI feature."""
     datasets = Datasets()
-    start, end = _date_range(year)
+    start, end = imagery_window(year)
     ic = (
         ee.ImageCollection(datasets.sentinel_1)
         .filterDate(start, end)
@@ -137,8 +144,8 @@ def s1_availability(tile: ee.Feature, year: int) -> ee.Number:
 
 
 def s2_composite(geom: ee.Geometry, year: int) -> ee.Image:
-    """Full-year median composite, cloud- and snow-masked."""
-    start, end = _date_range(year)
+    """Configured-season median composite, cloud- and snow-masked."""
+    start, end = imagery_window(year)
     s2 = (
         _masked_s2(geom, start, end, snow=True)
         .select(NATIVE_10M_BANDS + NATIVE_20M_BANDS)
@@ -184,6 +191,7 @@ def s2_ndvi_trend(geom: ee.Geometry, years: list[int], *, north: bool) -> ee.Ima
 
 def s1_composite(geom: ee.Geometry, year: int) -> ee.Image:
     datasets = Datasets()
+    start, end = imagery_window(year)
 
     def _mask_edge(img):
         edge = img.lt(-30.0)
@@ -191,7 +199,7 @@ def s1_composite(geom: ee.Geometry, year: int) -> ee.Image:
 
     med = (
         ee.ImageCollection(datasets.sentinel_1)
-        .filterDate(f"{year}-01-01", f"{year + 1}-01-01")
+        .filterDate(start, end)
         .filterBounds(geom)
         .filter(ee.Filter.eq("instrumentMode", "IW"))
         .filter(ee.Filter.listContains("transmitterReceiverPolarisation", "VV"))

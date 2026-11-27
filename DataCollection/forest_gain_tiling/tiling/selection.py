@@ -17,7 +17,7 @@ STRATA_FIELDS = ("biome", "region", "country")
 
 
 def _strata_ratios_path() -> Path:
-    return settings.valid_aois_path.parent / f"strata_ratios.json"
+    return settings.strata_ratios_path
 
 
 def save_strata_ratios(
