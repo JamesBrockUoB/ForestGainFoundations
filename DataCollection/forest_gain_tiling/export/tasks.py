@@ -56,6 +56,17 @@ def get_local_output_dir(tile_id: str) -> Path:
     return _local_root() / tile_id
 
 
+def _remove_empty_dirs(root: Path) -> None:
+    """Delete empty folders under root, then root itself if empty. Files are kept."""
+    if not root.is_dir():
+        return
+    for dirpath, _, _ in os.walk(root, topdown=False):
+        try:
+            os.rmdir(dirpath)  # only succeeds on an empty folder
+        except OSError:
+            pass
+
+
 def get_tessera_scratch_dir() -> Path:
     return settings.data_dir / "tessera_scratch"
 
@@ -337,14 +348,14 @@ def process_tile(
     try:
         if local_output:
             output_dir = get_local_output_dir(tile_id)
-            dest_root = settings.hpc_path
-            full_year_root = f"{settings.hpc_remote}/{settings.base_drive_folder}"
+            dest_root = str(output_dir.parent)
+            full_year_root = str(_local_root(season_suffix=False))
         else:
             if not settings.hpc_path:
                 raise RuntimeError("HPC_PATH is not configured")
             output_dir = get_local_output_dir(tile_id)
             dest_root = settings.hpc_path
-            full_year_root = dest_root
+            full_year_root = f"{settings.hpc_remote}/{settings.base_drive_folder}"
 
         reused_aee, reused_tessera_years = _reuse_full_year_embeddings(
             tile, full_year_root, output_dir, logger
@@ -423,17 +434,11 @@ def process_tile(
                             )
 
             finally:
-                if tessera_scratch is not None:
-                    try:
-                        if tessera_scratch.exists():
-                            shutil.rmtree(tessera_scratch)
-                    except FileNotFoundError:
-                        pass
-                    except Exception as exc:
-                        logger.warning(
-                            f"{tile_id} | failed to remove TESSERA scratch "
-                            f"{tessera_scratch}: {exc}"
-                        )
+                # Whatever temp folders the tile's downloads created are no longer needed (only once TESSERA has stopped).
+                if t_tessera is None or not t_tessera.is_alive():
+                    clear_scratch_tmp()
+                    if output_dir is not None:
+                        _remove_empty_dirs(output_dir)
 
         if tessera_years_to_fetch:
             t_tessera = threading.Thread(target=_run_tessera)
