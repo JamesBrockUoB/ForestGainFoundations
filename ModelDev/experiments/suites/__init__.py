@@ -8,7 +8,7 @@ from typing import Callable
 
 from ..confirm import wandb_confirm_rows
 from ..defaults import BENCHMARK_MODELS
-from . import augmentation, benchmark, data_sources, hardness, losses, maskclean, temporal
+from . import augmentation, benchmark, confirmed, data_sources, hardness, losses, maskclean, temporal
 
 MODELS = ("tsvit", "sits_scd", "unet_convlstm")
 SOURCES = ("s1", "s2", "alphaearth", "tessera")
@@ -112,6 +112,12 @@ def _temporal_args(p):
     p.add_argument("--year-sets", nargs="+", type=lambda s: [int(y) for y in s.split(",")])
 
 
+def _confirmed_args(p):
+    _model_args(p)
+    _models_arg(p)
+    p.add_argument("--label", default="confirmed", help="Variant prefix, e.g. leaf_on; runs are named <label>-<model>-s<seed>.")
+
+
 def _augmentation_args(p):
     _model_args(p)
     _optim_args(p)
@@ -151,6 +157,8 @@ SUITES: dict[str, Suite] = {
         ),
         _family_suite("losses", "Loss grid", losses, _model_args),
         _family_suite("hardness", "Pixel hardness vs OHEM", hardness, _hardness_args),
+        Suite("confirmed", "Confirmed configurations on a tile set, with holdout", confirmed.build, _confirmed_args,
+              is_confirm=lambda a: True, confirm_rows=confirmed.build),
         Suite("temporal", "Frame subsets", temporal.build, _temporal_args),
         Suite("augmentation", "Augmentation and sampling", augmentation.build, _augmentation_args),
         _family_suite("maskclean", "Label-mask cleaning", maskclean, _maskclean_args),

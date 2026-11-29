@@ -19,6 +19,7 @@ python -m experiments SUITE [options]             plan only: write a manifest an
 python -m experiments SUITE [options] --execute   run them here, one after another
 python -m experiments SUITE [options] --submit    run them as a SLURM array (+ report job)
           ... --submit --then-confirm             then confirm the winners with holdout evaluation
+python -m experiments confirmed --models M ... --data-dir D --holdout-dir H   confirmed configs on a tile set
 python -m experiments evaluate --group G [--submit]   holdout + validation of existing checkpoints
 python -m experiments resubmit MANIFEST --array 12-14,24
 python -m experiments aggregate --group G [--update-confirmed-config]   rank a confirmation group from W&B

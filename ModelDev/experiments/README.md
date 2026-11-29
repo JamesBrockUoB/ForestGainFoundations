@@ -173,6 +173,23 @@ kept pixels {1024, 4096, 16384}; and learned pixel hardness (`hardness.c` {0.01,
 `--learning-rate`, `--weight-decay` and `--model-opt` apply; it does not read `confirmed_configs.json`.
 Confirm with `--confirm-from GROUP`.
 
+### confirmed
+
+Each model's entry in `confirmed_configs.json` (else `train.py` defaults), trained over the seeds on a chosen tile set
+and always scored on that set's holdout. It is how to repeat the confirmed models on other data, for example leaf-on
+imagery:
+
+```bash
+sbatch run_fg.sh confirmed --label leaf_on --models tsvit sits_scd unet_convlstm --seeds 0 1 2 \
+  --data-dir ../DataCollection/data/forest_gain_tiles_leaf_on \
+  --holdout-dir ../DataCollection/data/holdout_tiles_leaf_on
+```
+
+Runs are named `<label>-<model>-s<seed>` (9 runs here) in the W&B group `confirmed_<timestamp>`; the report job runs
+`aggregate` for validation and holdout results per model. It does not change `confirmed_configs.json`. Run the same
+command without the directory options (and with `--label full_year`) for the full-year baseline. Different tiles
+mean different holdouts, so compare the two as a rough indication.
+
 ### temporal
 
 Frame subsets 2017+2024, 2017+2021+2024, 2017+2020+2022+2024 and the whole sequence (`--year-sets 2017,2024
