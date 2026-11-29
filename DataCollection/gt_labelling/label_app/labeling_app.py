@@ -65,7 +65,7 @@ CLOUD_SCORE_PLUS_BAND = "cs_cdf"
 CLOUD_SCORE_THRESH = 0.6
 SCENE_CLOUDY_PCT_MAX = 60
 SNOW_NDSI_THRESH, SNOW_NIR_MIN, SNOW_GREEN_MIN = 0.4, 1100, 1000
-LEAF_ON = ("05-01", "09-30")
+LEAF_ON = ("05-01", "10-01")
 DW_COLLECTION = "GOOGLE/DYNAMICWORLD/V1"
 YEAR_A, YEAR_B = 2017, 2024
 
@@ -111,8 +111,8 @@ DW_A, DW_B = f"DW trees {YEAR_A} (prob)", f"DW trees {YEAR_B} (prob)"
 GAIN_RECORDS = "Gain records"
 NDVI = f"NDVI Delta ({YEAR_B} - {YEAR_A})"
 LAYERS = {
-    S2_B: f"s2_{S2_COMPOSITE}_2024",
-    S2_A: f"s2_{S2_COMPOSITE}_2017",
+    S2_B: f"s2_{S2_COMPOSITE}_leafon_{YEAR_B}",
+    S2_A: f"s2_{S2_COMPOSITE}_leafon_{YEAR_A}",
     DW_B: "dw_2024",
     DW_A: "dw_2017",
     NDVI: "ndvi_delta",
@@ -172,7 +172,9 @@ def _masked_s2(geom, start, end, snow=True):
 
 def _s2_rgb(geom, year):
     bands = ["B4", "B3", "B2"]
-    ic = _masked_s2(geom, f"{year}-01-01", f"{year + 1}-01-01", snow=True).select(bands)
+    ic = _masked_s2(
+        geom, f"{year}-{LEAF_ON[0]}", f"{year}-{LEAF_ON[1]}", snow=True
+    ).select(bands)
     med = ic.median()
     if S2_COMPOSITE == "median":
         return med
@@ -1052,7 +1054,7 @@ with st.sidebar.expander("Dynamic World thresholds"):
         "Fill enclosed pinholes up to (px)",
         0,
         30,
-        4,
+        1,
         help="Fills tiny enclosed gaps in the Dynamic World proposal and in the mask when saving. 0 = off.",
     )
 
