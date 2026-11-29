@@ -130,7 +130,21 @@ class LossConfig:
     def from_dict(cls, d: dict):
         if not d:
             return cls()
+
         cleaned = {k: v for k, v in d.items() if k not in DEPRECATED_LOSS_KEYS}
+
+        nested = {
+            "tversky": TverskyConfig,
+            "focal": FocalConfig,
+            "ohem": OhemConfig,
+            "hardness": HardnessConfig,
+        }
+
+        for key, config_type in nested.items():
+            value = cleaned.get(key)
+            if isinstance(value, dict):
+                cleaned[key] = config_type(**value)
+
         return cls(**cleaned)
 
     def with_overrides(self, opts: Iterable[str] | None) -> "LossConfig":
