@@ -69,7 +69,7 @@ finished.
 ## The suites
 
 All suites accept the training options `--epochs`, `--patience`, `--batch-size`, `--data-dir`, `--holdout-dir`,
-`--split-seed`, `--seed`/`--seeds`, `--loss-type hard|soft` and `--eval-holdout`, and the tracking options `--group`,
+`--split-seed`, `--seed`/`--seeds`, `--loss-type hard|soft`, `--pos-weight W|auto` (BCE positive weight; the hardness suite and the `bce` grid of the losses suite use their own values) and `--eval-holdout`, and the tracking options `--group`,
 `--wandb-project`, `--output-dir`. Keep `--split-seed` fixed so seeds are the only variation within a configuration.
 
 ### benchmark

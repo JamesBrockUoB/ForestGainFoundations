@@ -3,11 +3,9 @@
 from __future__ import annotations
 
 import argparse
-
 import itertools
 
 from ..runs import _base, _opts, tuned_config
-
 
 DEFAULT_LOSSES = (
     "bce",
@@ -58,7 +56,9 @@ def loss_grid(args: argparse.Namespace, tuned: dict) -> list[dict]:
                     "loss_name": loss_name,
                     "reweight": "none",
                     "variant": f"grid-{loss_name}-{label}",
-                    **({"pos_weight": pos_weight} if pos_weight is not None else {}),
+                    **(
+                        {"pos_weight": pos_weight} if loss_name == "bce" else {}
+                    ),  # bce grid varies it; else --pos-weight
                     **({"loss_opt": loss_opt} if loss_opt else {}),
                 }
             )

@@ -3,12 +3,10 @@
 from __future__ import annotations
 
 import argparse
-
 import json
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-
 
 CONFIRMED_CONFIGS = "experiment_manifests/confirmed_configs.json"
 TUNED_KEYS = ("learning_rate", "weight_decay", "loss_name", "model_opt")
@@ -34,6 +32,11 @@ def _base(args: argparse.Namespace, model: str, sources: tuple[str, ...]) -> dic
         "wandb_tags": [args.suite, model],
         **({"wandb_project": args.wandb_project} if args.wandb_project else {}),
         **({"loss_type": args.loss_type} if args.loss_type else {}),
+        **(
+            {"pos_weight": args.pos_weight}
+            if getattr(args, "pos_weight", None) is not None
+            else {}
+        ),
     }
 
 
@@ -58,7 +61,10 @@ def tuned_config(model: str, keys: tuple[str, ...] = TUNED_KEYS) -> dict:
     """The model's confirmed configuration (batch_size included if set); {} with a warning if there is none."""
     cfg = load_confirmed_configs().get(model)
     if cfg is None:
-        print(f"WARNING: no confirmed configuration for {model}; using train.py defaults.", file=sys.stderr)
+        print(
+            f"WARNING: no confirmed configuration for {model}; using train.py defaults.",
+            file=sys.stderr,
+        )
         return {}
     tuned = {k: cfg[k] for k in keys}
     if cfg.get("batch_size"):
