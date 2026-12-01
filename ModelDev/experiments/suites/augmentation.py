@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 
+from ..defaults import RADIOMETRIC_AUGMENT, RADIOMETRIC_OFF
 from ..runs import single_run
 
 
@@ -25,22 +26,44 @@ def build(args: argparse.Namespace) -> list[dict]:
             **extra,
         )
 
-    rows = [
-        r("baseline")
-    ]  # train.py defaults: rot90+flip, gain 0.03, frame 0.01, no frame drop, full tile, repeats 1
+    # baseline: rot90+flip, RADIOMETRIC_AUGMENT, full tile, repeats 1
+    rows = [r("baseline")]
     # which augmentation family helps
     rows += [
         r("aug-off", no_augment=True),
-        r("geo-only", gain_sigma=0.0, frame_sigma=0.0),
-        r("spectral-only", no_geo_aug=True),
+        r("geo-only", **RADIOMETRIC_OFF),
+        r("radiometric-only", no_geo_aug=True),
     ]
-    # spectral strength (gain_sigma, frame_sigma)
+    # stronger brightness (gain_sigma, frame_sigma)
     rows += [
         r(f"spectral-g{g}-f{f}", gain_sigma=g, frame_sigma=f)
         for g, f in ((0.1, 0.03), (0.2, 0.05))
     ]
-    # interior-frame dropout
-    rows += [r(f"framedrop{p}", frame_drop_p=p) for p in (0.1, 0.25)]
+    # each radiometric setting removed, then doubled, with the others at their defaults
+    s2 = [
+        ("gain_sigma", "gain"),
+        ("frame_sigma", "framegain"),
+        ("contrast_sigma", "contrast"),
+        ("s2_noise_sigma", "s2noise"),
+    ]
+    s1 = [("s1_noise_db", "s1noise")]
+    settings = (s2 if "s2" in args.sources else []) + (
+        s1 if "s1" in args.sources else []
+    )
+    rows += [
+        r(f"{name}{v:g}", **{key: v})
+        for key, name in settings
+        for v in (0.0, 2 * RADIOMETRIC_AUGMENT[key])
+    ]
+    if "s2" in args.sources:  # brightness jitter alone, no contrast or noise
+        brightness = {k: RADIOMETRIC_AUGMENT[k] for k in ("gain_sigma", "frame_sigma")}
+        rows.append(r("brightness-only", **(RADIOMETRIC_OFF | brightness)))
+        rows.append(
+            r(
+                "radiometric-strong",
+                **{k: 2 * v for k, v in RADIOMETRIC_AUGMENT.items()},
+            )
+        )
     # repeats: more augmented samples per tile per epoch (same total steps), plus an un-augmented control
     rows += [r(f"repeats{n}", repeats=n) for n in (2, 4, 8)]
     rows.append(r("repeats4-noaug", repeats=4, no_augment=True))

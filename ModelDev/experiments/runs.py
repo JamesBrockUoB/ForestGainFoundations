@@ -8,6 +8,8 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .defaults import RADIOMETRIC_AUGMENT
+
 CONFIRMED_CONFIGS = "experiment_manifests/confirmed_configs.json"
 TUNED_KEYS = ("learning_rate", "weight_decay", "loss_name", "model_opt")
 
@@ -22,6 +24,7 @@ def _base(args: argparse.Namespace, model: str, sources: tuple[str, ...]) -> dic
         "data_dir": args.data_dir,
         "holdout_dir": args.holdout_dir,
         "split_seed": args.split_seed,
+        **RADIOMETRIC_AUGMENT,
         # Do not evaluate the final holdout during model/loss/source selection (only confirmation runs do).
         "skip_test_eval": not getattr(args, "eval_holdout", False),
         # Log the full validation metric set (val_eval_*) for every run, not only val_ap.
@@ -32,11 +35,6 @@ def _base(args: argparse.Namespace, model: str, sources: tuple[str, ...]) -> dic
         "wandb_tags": [args.suite, model],
         **({"wandb_project": args.wandb_project} if args.wandb_project else {}),
         **({"loss_type": args.loss_type} if args.loss_type else {}),
-        **(
-            {"pos_weight": args.pos_weight}
-            if getattr(args, "pos_weight", None) is not None
-            else {}
-        ),
     }
 
 

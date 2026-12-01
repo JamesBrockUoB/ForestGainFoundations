@@ -20,6 +20,7 @@ from config import (
     VALID_MASK_BAND_INDEX,
     YEARS,
 )
+from experiments.defaults import RADIOMETRIC_AUGMENT
 from mask_cleaning import clean_labels
 from torch.utils.data import Dataset
 
@@ -274,8 +275,8 @@ class MultiTemporalGainDataset(Dataset):
         augment: bool = False,
         crop_size: int | None = None,
         repeats: int = 1,
-        gain_sigma: float = 0.03,
-        frame_sigma: float = 0.01,
+        gain_sigma: float = RADIOMETRIC_AUGMENT["gain_sigma"],
+        frame_sigma: float = RADIOMETRIC_AUGMENT["frame_sigma"],
         frame_drop_p: float = 0.0,
         label_sigma: float = 0.0,
         geo_aug: bool = True,
@@ -285,6 +286,9 @@ class MultiTemporalGainDataset(Dataset):
         conf_harden: float | None = None,
         years: tuple[int, ...] | None = None,
         indices: tuple[str, ...] = (),
+        contrast_sigma: float = RADIOMETRIC_AUGMENT["contrast_sigma"],
+        s2_noise_sigma: float = RADIOMETRIC_AUGMENT["s2_noise_sigma"],
+        s1_noise_db: float = RADIOMETRIC_AUGMENT["s1_noise_db"],
     ):
         """
         indices: derived spectral indices appended as extra channels ("idx_<name>"), see INDEX_NAMES. Computed after
@@ -301,6 +305,10 @@ class MultiTemporalGainDataset(Dataset):
         fill_holes_px: fill holes smaller than this many pixels inside gain (0 = off).
         conf_filter: ignore gain pixels whose confidence (0-1) is below this in loss and metrics (valid=0).
         conf_harden: like conf_filter, and retained gain pixels get weight 1.0 (matters for the soft loss only).
+        contrast_sigma: S2 contrast jitter around each band's mean over valid pixels; one factor for all bands and frames.
+        s2_noise_sigma: Gaussian noise on S2 reflectance (0-1 units), independent per pixel, band and frame.
+        s1_noise_db: Gaussian noise on S1 VV / VH in dB; the VVVH channel (VH - VV) is kept consistent with it.
+        All three are only used when augment=True; 0 turns one off.
         All cleaning runs on the full tile (confidence step, then removal, then filling), before crop/augmentation.
         """
         if conf_filter is not None and conf_harden is not None:
@@ -330,6 +338,9 @@ class MultiTemporalGainDataset(Dataset):
         self.frame_sigma = frame_sigma
         self.frame_drop_p = frame_drop_p
         self.label_sigma = label_sigma
+        self.contrast_sigma = contrast_sigma
+        self.s2_noise_sigma = s2_noise_sigma
+        self.s1_noise_db = s1_noise_db
         self.geo_aug = geo_aug
         self.min_gain_px = min_gain_px
         self.fill_holes_px = fill_holes_px
@@ -342,6 +353,15 @@ class MultiTemporalGainDataset(Dataset):
         self.s2_channel_indices = [
             i for i, b in enumerate(source_bands) if b in S2_BANDS
         ]
+
+        # S1 channel position by polarisation token ('VV', 'VH', 'VVVH')
+        self.s1_channel_indices = {
+            pol: i
+            for i, b in enumerate(source_bands)
+            if b in S1_BANDS
+            for pol in ("VV", "VH", "VVVH")
+            if pol in b.upper().replace("-", "_").split("_")
+        }
 
         self.indices = tuple(indices)
         self._index_plan = (
@@ -362,7 +382,6 @@ class MultiTemporalGainDataset(Dataset):
     def num_channels(self) -> int:
         return len(self.band_names)
 
-    # ------------------------------------------------------------------ crops
     def _crop(self, arrays, train: bool):
         """Same spatial crop for every array (last two dims are H, W)."""
         h, w = arrays[0].shape[-2:]
@@ -375,7 +394,6 @@ class MultiTemporalGainDataset(Dataset):
             top, left = (h - s) // 2, (w - s) // 2
         return [a[..., top : top + s, left : left + s] for a in arrays]
 
-    # ----------------------------------------------------------- augmentation
     def _augment(self, pixels, gain_mask, gain_weight, valid):
         """Runs in PHYSICAL units (before normalisation)."""
         T = pixels.shape[0]
@@ -405,6 +423,8 @@ class MultiTemporalGainDataset(Dataset):
             if np.random.rand() < self.frame_drop_p:
                 pixels[t] = pixels[t - 1]
 
+        self._augment_radiometry(pixels, valid)
+
         # Soft-label jitter (confidence weights only; binary mask untouched)
         if self.label_sigma > 0:
             gain_weight = np.clip(
@@ -415,7 +435,43 @@ class MultiTemporalGainDataset(Dataset):
 
         return pixels, gain_mask, gain_weight.astype(np.float32), valid
 
-    # ------------------------------------------------------------------- item
+    def _augment_radiometry(self, pixels, valid):
+        """Contrast and noise on (T, C, H, W) physical values, in place. NaN pixels stay NaN.
+        Contrast uses one factor for all bands and frames, so it does not distort single bands or years.
+        """
+        s2 = self.s2_channel_indices
+        if s2 and (self.contrast_sigma or self.s2_noise_sigma):
+            x = pixels[:, s2]  # copy: (T, bands, H, W)
+            per_band = (len(s2), 1, 1)
+            if self.contrast_sigma > 0:
+                use = np.isfinite(x) & (
+                    valid > 0.5
+                )  # mean over valid pixels of all frames
+                mean = np.where(use, x, 0.0).sum(axis=(0, 2, 3)) / np.maximum(
+                    use.sum(axis=(0, 2, 3)), 1
+                )
+                mean = mean.reshape(per_band).astype(np.float32)
+                c = np.float32(max(1.0 + np.random.normal(0, self.contrast_sigma), 0.0))
+                x = (x - mean) * c + mean
+            if self.s2_noise_sigma > 0:
+                x += np.random.normal(0, self.s2_noise_sigma, x.shape).astype(
+                    np.float32
+                )
+            pixels[:, s2] = np.maximum(x, 0.0)  # reflectance cannot be negative
+
+        s1 = self.s1_channel_indices
+        if s1 and self.s1_noise_db > 0:
+            shape = pixels[:, 0].shape  # (T, H, W)
+            noise = {
+                pol: np.random.normal(0, self.s1_noise_db, shape).astype(np.float32)
+                for pol in ("VV", "VH")
+            }
+            for pol in ("VV", "VH"):
+                if pol in s1:
+                    pixels[:, s1[pol]] += noise[pol]
+            if "VVVH" in s1:
+                pixels[:, s1["VVVH"]] += noise["VH"] - noise["VV"]
+
     def __getitem__(self, idx: int) -> dict:
         tile_dir = self.tile_dirs[idx % len(self.tile_dirs)]
         frames, valid_masks = [], []

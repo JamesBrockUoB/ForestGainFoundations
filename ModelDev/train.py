@@ -10,6 +10,7 @@ from compute_index_stats import ensure_norm_stats
 from config import DEFAULT_IMAGE_SIZE, SOURCES, YEARS
 from datasets import INDEX_NAMES, MultiTemporalGainDataset, load_index_stats
 from eval import evaluate_checkpoint
+from experiments.defaults import RADIOMETRIC_AUGMENT
 from lightning_module import GainDetectionTask
 from losses import LOSS_NAMES, REWEIGHTS, LossConfig, parse_value
 from losses.config import HardnessConfig
@@ -208,14 +209,32 @@ def parse_args(argv=None):
     g.add_argument(
         "--gain_sigma",
         type=float,
-        default=0.03,
+        default=RADIOMETRIC_AUGMENT["gain_sigma"],
         help="Per-sample S2 brightness jitter (std).",
     )
     g.add_argument(
         "--frame_sigma",
         type=float,
-        default=0.01,
+        default=RADIOMETRIC_AUGMENT["frame_sigma"],
         help="Per-frame S2 brightness jitter (std).",
+    )
+    g.add_argument(
+        "--contrast_sigma",
+        type=float,
+        default=RADIOMETRIC_AUGMENT["contrast_sigma"],
+        help="S2 contrast jitter around each band's mean; one factor for all bands and frames (std).",
+    )
+    g.add_argument(
+        "--s2_noise_sigma",
+        type=float,
+        default=RADIOMETRIC_AUGMENT["s2_noise_sigma"],
+        help="Per-pixel Gaussian noise on S2 reflectance, 0-1 units (std).",
+    )
+    g.add_argument(
+        "--s1_noise_db",
+        type=float,
+        default=RADIOMETRIC_AUGMENT["s1_noise_db"],
+        help="Per-pixel Gaussian noise on S1 VV / VH in dB (std).",
     )
     g.add_argument(
         "--frame_drop_p",
@@ -313,6 +332,16 @@ def _fit_name(head: str, tail: str) -> str:
     return f"{head[:keep]}_{digest}_{tail}"
 
 
+# run-name tag of each radiometric setting; only non-default values appear in the name
+RADIOMETRIC_TAGS = {
+    "gain_sigma": "gs",
+    "frame_sigma": "fs",
+    "contrast_sigma": "ct",
+    "s2_noise_sigma": "s2n",
+    "s1_noise_db": "s1n",
+}
+
+
 def run_name(args, loss_cfg, years) -> str:
     slug = lambda opts: [
         re.sub(r"[^A-Za-z0-9.+-]", "", o.replace("=", "")) for o in opts or ()
@@ -334,8 +363,11 @@ def run_name(args, loss_cfg, years) -> str:
         f"rep{args.repeats}",
         *(["noaug"] if args.no_augment else []),
         *(["nogeo"] if args.no_geo_aug and not args.no_augment else []),
-        *([f"gs{args.gain_sigma:g}"] if args.gain_sigma != 0.03 else []),
-        *([f"fs{args.frame_sigma:g}"] if args.frame_sigma != 0.01 else []),
+        *[
+            f"{tag}{getattr(args, key):g}"
+            for key, tag in RADIOMETRIC_TAGS.items()
+            if getattr(args, key) != RADIOMETRIC_AUGMENT[key]
+        ],
         *([f"fd{args.frame_drop_p:g}"] if args.frame_drop_p else []),
         *([f"ls{args.label_sigma:g}"] if args.label_sigma is not None else []),
         *([f"mmu{args.min_gain_px}"] if args.min_gain_px else []),
@@ -421,6 +453,9 @@ def train(args):
         gain_sigma=args.gain_sigma,
         frame_sigma=args.frame_sigma,
         frame_drop_p=args.frame_drop_p,
+        contrast_sigma=args.contrast_sigma,
+        s2_noise_sigma=args.s2_noise_sigma,
+        s1_noise_db=args.s1_noise_db,
         geo_aug=not args.no_geo_aug,
         min_gain_px=args.min_gain_px,
         fill_holes_px=args.fill_holes_px,

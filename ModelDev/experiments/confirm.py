@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from .selection import mean_std, ranked_groups
 
-
 # ---------------------------------------------------------------------------------------------------------------------
 # Confirmation: retrain the best configuration of each family WITH holdout evaluation.
 #
@@ -20,7 +19,8 @@ CONFIRM_TRAIN_KEYS = (
     "model_type", "sources", "years", "epochs", "patience", "batch_size", "data_dir", "holdout_dir", "split_seed",
     "val_frac", "learning_rate", "weight_decay", "warmup_frac", "model_opt", "loss_name", "loss_type", "pos_weight",
     "reweight", "hl_layer", "loss_opt", "crop_size", "repeats", "no_augment", "no_geo_aug", "gain_sigma",
-    "frame_sigma", "frame_drop_p", "label_sigma", "min_gain_px", "fill_holes_px", "conf_filter", "conf_harden",
+    "frame_sigma", "contrast_sigma", "s2_noise_sigma", "s1_noise_db", "frame_drop_p",
+    "label_sigma", "min_gain_px", "fill_holes_px", "conf_filter", "conf_harden",
     "clean_val",
 )  # fmt: skip
 _ZERO_IS_DEFAULT = {"crop_size", "frame_drop_p", "min_gain_px", "fill_holes_px"}
@@ -59,9 +59,13 @@ def top_wandb_configs(args, family) -> list[tuple]:
         return cfg.get("variant") if cfg.get("loss_name") else None
 
     families: dict[tuple, list] = {}
-    for variant, (vals, cfg) in ranked_groups(args, args.confirm_from, variant_of).items():
+    for variant, (vals, cfg) in ranked_groups(
+        args, args.confirm_from, variant_of
+    ).items():
         mean, std = mean_std(vals)
-        families.setdefault(family(cfg), []).append((variant, mean, std, len(vals), cfg))
+        families.setdefault(family(cfg), []).append(
+            (variant, mean, std, len(vals), cfg)
+        )
     selected = []
     print(f"Families in '{args.confirm_from}' (mean validation AP over seeds):")
     for key in sorted(families):

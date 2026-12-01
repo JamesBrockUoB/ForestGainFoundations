@@ -24,10 +24,6 @@ LOSS_NAMES = tuple(RECIPES)
 # How the BCE / focal term's per-pixel contributions are re-weighted. Only recipes containing "bce" or "focal" support ohem / hardness.
 REWEIGHTS = ("none", "ohem", "hardness")
 
-DEPRECATED_LOSS_KEYS = {
-    "lovasz_per_image",
-}
-
 
 @dataclass(frozen=True)
 class TverskyConfig:
@@ -131,8 +127,6 @@ class LossConfig:
         if not d:
             return cls()
 
-        cleaned = {k: v for k, v in d.items() if k not in DEPRECATED_LOSS_KEYS}
-
         nested = {
             "tversky": TverskyConfig,
             "focal": FocalConfig,
@@ -141,11 +135,11 @@ class LossConfig:
         }
 
         for key, config_type in nested.items():
-            value = cleaned.get(key)
+            value = d.get(key)
             if isinstance(value, dict):
-                cleaned[key] = config_type(**value)
+                d[key] = config_type(**value)
 
-        return cls(**cleaned)
+        return cls(**d)
 
     def with_overrides(self, opts: Iterable[str] | None) -> "LossConfig":
         """Apply ['tversky.alpha=0.7', 'focal.gamma=3', ...]."""
