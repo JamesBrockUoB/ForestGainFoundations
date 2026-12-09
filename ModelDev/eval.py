@@ -1,3 +1,5 @@
+import os
+import tempfile
 from pathlib import Path
 
 import rasterio
@@ -8,6 +10,46 @@ from losses import pixel_weights
 from metrics import summarise
 from torch.utils.data import DataLoader
 from utils import get_device
+
+GT_LABEL_FILE = "gain_manual.tif"
+
+
+def eval_labels_from_env() -> str:
+    """EVAL_LABELS=weak|gt|both (default weak). evaluate_checkpoint(labels=None) and the command line use it;
+    train.py scores the validation split with labels="weak" explicitly and the holdout tiles with this.
+    """
+    v = os.getenv("EVAL_LABELS", "weak").strip().lower()
+    if v not in ("weak", "gt", "both"):
+        raise SystemExit(f"EVAL_LABELS must be weak, gt or both (got '{v}')")
+    return v
+
+
+def _stage_gt_tiles(tile_dirs, root: Path) -> list[Path]:
+    """Mirror each tile under root with symlinks, except that labels/gain_confidence.tif points at the manual
+    labels/gain_manual.tif. The dataset then reads the manual label through its normal code path.
+    """
+    missing = [
+        p.name for p in tile_dirs if not (p / "labels" / GT_LABEL_FILE).is_file()
+    ]
+    if missing:
+        raise FileNotFoundError(
+            f"{len(missing)} tiles have no labels/{GT_LABEL_FILE} (export them with export-validation): {missing[:10]}"
+        )
+    staged = []
+    for src in tile_dirs:
+        dst = root / src.name
+        dst.mkdir()
+        for entry in src.iterdir():
+            if entry.name != "labels":
+                (dst / entry.name).symlink_to(entry.resolve())
+        (dst / "labels").mkdir()
+        for f in (src / "labels").iterdir():
+            if f.name == "gain_confidence.tif":
+                continue
+            name = "gain_confidence.tif" if f.name == GT_LABEL_FILE else f.name
+            (dst / "labels" / name).symlink_to(f.resolve())
+        staged.append(dst)
+    return staged
 
 
 def _checkpoint_sources(task) -> tuple[str, ...]:
@@ -48,12 +90,16 @@ def evaluate_checkpoint(
     conf_filter: float | None = None,
     conf_harden: float | None = None,
     tile_dirs=None,
+    labels: str | None = None,
 ):
     """min_gain_px / fill_holes_px / conf_filter / conf_harden clean the evaluated LABELS the same way as in training
     (defaults = raw labels). Keep them fixed across runs if you want comparable numbers.
 
     tile_dirs: evaluate exactly these tile directories (e.g. the validation split) instead of every tile_* folder of
     test_dir.
+
+    labels: 'weak' scores against labels/gain_confidence.tif; 'gt' against the manual labels/gain_manual.tif
+    (every tile must have one). None (default) = the EVAL_LABELS environment variable, weak if unset.
 
     Sources, years and derived indices are read back from the checkpoint's hyperparameters, so the evaluated input
     matches what the model was trained on. Index scaling comes from the index_stats.json present at eval time.
@@ -74,6 +120,33 @@ def evaluate_checkpoint(
     if not test_dirs:
         raise ValueError(f"No tile_* directories found in {where}")
 
+    if labels is None:
+        labels = eval_labels_from_env()
+    if labels not in ("weak", "gt"):
+        raise ValueError(
+            f"labels must be 'weak' or 'gt' here (got '{labels}'); loop over both in the caller"
+        )
+    if labels == "gt":
+        with tempfile.TemporaryDirectory(prefix="gt_eval_") as tmp:
+            staged = _stage_gt_tiles(test_dirs, Path(tmp))
+            print(
+                f"labels: MANUAL ground truth (labels/{GT_LABEL_FILE}), {len(staged)} tiles"
+            )
+            return evaluate_checkpoint(
+                checkpoint_path,
+                None,
+                threshold=threshold,
+                crop_size=crop_size,
+                batch_size=batch_size,
+                num_workers=num_workers,
+                min_gain_px=min_gain_px,
+                fill_holes_px=fill_holes_px,
+                conf_filter=conf_filter,
+                conf_harden=conf_harden,
+                tile_dirs=staged,
+                labels="weak",
+            )
+    print("labels: weak (labels/gain_confidence.tif)")
     print(f"Evaluating {len(test_dirs)} tiles from {where}")
 
     device = get_device()
@@ -219,13 +292,24 @@ if __name__ == "__main__":
     p.add_argument("--fill_holes_px", type=int, default=0)
     p.add_argument("--conf_filter", type=float, default=None)
     p.add_argument("--conf_harden", type=float, default=None)
-    a = p.parse_args()
-    evaluate_checkpoint(
-        a.checkpoint,
-        a.test_dir,
-        threshold=a.threshold,
-        min_gain_px=a.min_gain_px,
-        fill_holes_px=a.fill_holes_px,
-        conf_filter=a.conf_filter,
-        conf_harden=a.conf_harden,
+    p.add_argument(
+        "--labels",
+        choices=["weak", "gt", "both"],
+        default=None,
+        help="Label set to score against (default: env EVAL_LABELS, else weak). gt/both need labels/gain_manual.tif "
+        "in every tile (validation tiles from `main.py export-validation`).",
     )
+    a = p.parse_args()
+    which = a.labels or eval_labels_from_env()
+    for lab in ("weak", "gt") if which == "both" else (which,):
+        print(f"===== labels: {lab} =====")
+        evaluate_checkpoint(
+            a.checkpoint,
+            a.test_dir,
+            threshold=a.threshold,
+            min_gain_px=a.min_gain_px,
+            fill_holes_px=a.fill_holes_px,
+            conf_filter=a.conf_filter,
+            conf_harden=a.conf_harden,
+            labels=lab,
+        )

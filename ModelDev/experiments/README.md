@@ -298,6 +298,14 @@ python -m experiments evaluate --model tsvit --filter lr0.000347795_wd0.00578682
 Select runs by W&B group (reads `checkpoints/<run>/args.json`) or by checkpoint directory name; the command refuses to
 mix runs with different settings. `--submit` runs it as a GPU job; `--after-queue` waits for your queued jobs.
 
+### Evaluating against manual ground truth
+
+    python eval.py CKPT --test_dir /path/validation_tiles --labels weak|gt|both   # or EVAL_LABELS=...
+
+`weak` scores against `labels/gain_confidence.tif`, `gt` against `labels/gain_manual.tif`, `both` runs both.
+Training-time evaluations always use weak labels. Keep the cleaning options (`--min_gain_px` etc.) the same
+across weak and gt runs so the numbers are comparable.
+
 ## Failed or cancelled tasks
 
 Resubmit chosen tasks of a frozen plan; the configurations and the W&B group are identical:

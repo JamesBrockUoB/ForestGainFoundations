@@ -25,6 +25,8 @@ Examples
   python main.py retry-tessera
   python main.py retry-tessera --limit 50
   python main.py retry-tessera --tile-id tile_-363_2324
+  python main.py export-validation --labels-dir ground_truth_masks --local-output --limit 3
+  python main.py export-validation --labels-dir ground_truth_masks --skip-overlapping
   python main.py reset --status failed
   python main.py reset --status failed --to-status valid
   python main.py reset --status rejected --yes
@@ -70,6 +72,20 @@ Retry-tessera
   --limit N
   --local-output
 
+Export-validation
+-----------------
+  --labels-dir DIR   (required)
+  --tile-id TILE_ID
+  --limit N
+  --out-dir DIR      (default: <HPC_REMOTE>/holdout_tiles)
+  --train-dir DIR    (repeatable; default: <HPC_REMOTE>/<DRIVE_FOLDER>)
+  --buffer-m M
+  --skip-overlapping
+  --allow-overlap
+  --ignore-ids FILE
+  --force
+  --local-output
+
 Reset
 -----
   --status STATUS
@@ -85,12 +101,13 @@ import argparse
 import json
 import logging
 from datetime import datetime
+from pathlib import Path
 
 import ee
 from config import settings
 from end_to_end import run_pipeline
 from enums import TileStatus
-from export.tasks import retry_tessera_missing, run_hpc, run_local
+from export.tasks import retry_tessera_missing, run_hpc, run_local, run_validation
 from filtering.tasks import run_filter_hpc, run_filter_local
 from gee.auth import get_ee_credentials
 from gee_datasets.registry import Datasets
@@ -419,6 +436,26 @@ def cmd_retry_tessera(args: argparse.Namespace) -> None:
     )
 
 
+def cmd_export_validation(args: argparse.Namespace) -> None:
+    """Export validation tiles: normal tiles plus labels/gain_manual.tif from the manual masks."""
+    logger = setup_logging("export_validation")
+    init_ee()
+    run_validation(
+        Path(args.labels_dir),
+        logger,
+        local_output=args.local_output,
+        tile_id=args.tile_id,
+        limit=args.limit,
+        force=args.force,
+        out_dir=args.out_dir,
+        buffer_m=args.buffer_m,
+        skip_overlapping=args.skip_overlapping,
+        allow_overlap=args.allow_overlap,
+        ignore_ids=args.ignore_ids,
+        train_dirs=args.train_dirs,
+    )
+
+
 def cmd_reset(args: argparse.Namespace) -> None:
     """Reset tile statuses"""
     logger = setup_logging("reset")
@@ -659,6 +696,59 @@ def build_parser() -> argparse.ArgumentParser:
         help="Check/write embeddings under DataCollection/data/test_tiles instead of HPC.",
     )
 
+    val_p = sub.add_parser(
+        "export-validation",
+        help="Export validation tiles from manually labelled masks (<labels-dir>/<tile_id>.tif)",
+    )
+    val_p.add_argument("--labels-dir", required=True)
+    val_p.add_argument("--tile-id", default=None)
+    val_p.add_argument("--limit", default=None, type=int)
+    val_p.add_argument(
+        "--out-dir",
+        default=None,
+        help="Destination for the validation tiles (default: <HPC_REMOTE>/holdout_tiles, i.e. the training --holdout_dir).",
+    )
+    val_p.add_argument(
+        "--train-dir",
+        action="append",
+        dest="train_dirs",
+        default=None,
+        help="Training tile directory (local path or rclone remote:path) for the overlap check. "
+        "Repeatable. Default: <HPC_REMOTE>/<DRIVE_FOLDER>.",
+    )
+    val_p.add_argument(
+        "--buffer-m",
+        type=float,
+        default=0.0,
+        help="Overlap check margin in metres around each ground-truth tile (0 = same cell/overlap only; "
+        "2560 also rejects neighbouring cells).",
+    )
+    val_p.add_argument(
+        "--skip-overlapping",
+        action="store_true",
+        help="Export the non-overlapping tiles instead of aborting when some overlap training tiles.",
+    )
+    val_p.add_argument(
+        "--allow-overlap",
+        action="store_true",
+        help="Disable the training-overlap check.",
+    )
+    val_p.add_argument(
+        "--ignore-ids",
+        default=None,
+        help="Text file of tile ids (one per line) to leave out of the training set for the overlap check.",
+    )
+    val_p.add_argument(
+        "--force",
+        action="store_true",
+        help="Re-export tiles that already have metadata.json",
+    )
+    val_p.add_argument(
+        "--local-output",
+        action="store_true",
+        help="Write to <data_dir>/val_tiles instead of --out-dir.",
+    )
+
     _RESETTABLE_STATUSES = [
         str(s)
         for s in (
@@ -715,6 +805,7 @@ if __name__ == "__main__":
         "run": cmd_run,
         "pipeline": cmd_pipeline,
         "retry-tessera": cmd_retry_tessera,
+        "export-validation": cmd_export_validation,
         "reset": cmd_reset,
     }
     dispatch[args.command](args)

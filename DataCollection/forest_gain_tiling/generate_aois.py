@@ -10,7 +10,6 @@ Environment
   NUM_WORKERS=2       — HPC worker count
   BATCH_SIZE=50       — AOIs per processing batch
   AOI_STEP=0.1       — AOI grid size in degrees
-  SEARCH_MODE=asset    — derive search bounds from DT assets
   GAIN_RULE=threshold  — "threshold" (default) or "delta", see filtering/gain_rule.py
   GAIN_MIN_DELTA=50    — delta rule: minimum cover rise (points) for a gain pixel
 
@@ -84,8 +83,6 @@ AOI_STEP = float(os.getenv("AOI_STEP", 0.1))
 
 USE_HPC = os.getenv("USE_HPC", "0") == "1"
 NUM_WORKERS = int(os.getenv("NUM_WORKERS", 4))
-
-SEARCH_MODE = os.getenv("SEARCH_MODE", "asset")
 
 MIN_VEG_FRACTION = 0.01
 MIN_LAND_FRACTION = 0.01
@@ -1156,14 +1153,11 @@ if __name__ == "__main__":
             all_aois = json.load(f)
         logger.info(f"Loaded {len(all_aois)} AOIs from cache")
     else:
-        logger.info(f"Generating AOI list — mode={SEARCH_MODE}")
+        logger.info("Generating AOI list")
 
-        if SEARCH_MODE == "asset":
-            min_lon, min_lat, max_lon, max_lat = get_asset_bounds(
-                year_start=YEAR_START, year_end=YEAR_END
-            )
-        else:
-            min_lon, min_lat, max_lon, max_lat = -180.0, -60.0, 180.0, 85.0
+        min_lon, min_lat, max_lon, max_lat = get_asset_bounds(
+            year_start=YEAR_START, year_end=YEAR_END
+        )
 
         all_aois = generate_aois(
             min_lon=min_lon,

@@ -158,12 +158,15 @@
         <button id="undo" title="Ctrl+Z">↶ Undo</button>
         <button id="redo" title="Ctrl+Shift+Z or Ctrl+Y">↷ Redo</button>
         <button id="clear">Clear paint</button>
-        <label title="Opacity of the Dynamic World proposal (yellow)">DW opacity
+        <label title="Opacity of the Deadtrees proposal (yellow)">Proposal opacity
             <input type="range" id="dwop" min="0" max="100" value="70"><span id="dwopv">70</span>
         </label>
         <label><input type="checkbox" id="fillshapes" checked> fill polygons / rectangles</label>
         <label id="mirrorctl" style="display:none">mask on 2017
             <input type="range" id="mop" min="0" max="100" value="35">
+        </label>
+        <label title="Opacity of your mask on the 2024 image">mask on 2024
+            <input type="range" id="m24" min="0" max="100" value="100"><span id="m24v">100</span>
         </label>
         <span id="msg"></span>
     </div>
@@ -223,7 +226,7 @@
         // iframe is ever remounted (e.g. a new tile gets a new component key).
         let stored = null;
         try { stored = JSON.parse(sessionStorage.getItem(UI_KEY) || 'null'); } catch (e) { }
-        const ui = Object.assign({ tool: 'brush', brush: 6, dwop: 70 }, stored || {});
+        const ui = Object.assign({ tool: 'brush', brush: 6, dwop: 70, m24: 100 }, stored || {});
         let seeded = !!stored;
         function saveUI() { try { sessionStorage.setItem(UI_KEY, JSON.stringify(ui)); } catch (e) { } }
 
@@ -237,6 +240,8 @@
             $('sizev').textContent = ui.brush;
             $('dwop').value = ui.dwop;
             $('dwopv').textContent = ui.dwop;
+            $('m24').value = ui.m24;
+            $('m24v').textContent = ui.m24;
         }
 
         function setTool(t) {
@@ -262,6 +267,13 @@
         // DW opacity lives in the toolbar too, so a DW refresh (new token) never resets it
         $('dwop').addEventListener('input', e => {
             ui.dwop = Math.max(0, Math.min(100, Math.round(+e.target.value) || 0));
+            saveUI();
+            syncToolbar();
+            scheduleView();
+        });
+        // mask opacity on the 2024 pane (display only; the painted data is untouched)
+        $('m24').addEventListener('input', e => {
+            ui.m24 = Math.max(0, Math.min(100, Math.round(+e.target.value) || 0));
             saveUI();
             syncToolbar();
             scheduleView();
@@ -423,10 +435,12 @@
             viewQueued = false;
             const img = pctx.getImageData(0, 0, RES, RES);
             const d = img.data;
-            const ya = ui.dwop / 100;
+            const m = ui.m24 / 100;
+            const ya = ui.dwop / 100 * m;
+            const ga = GREEN_ALPHA * m;
             for (let i = 0; i < d.length; i += 4) {
                 const a = d[i + 3];
-                if (a) d[i + 3] = a * (d[i] >= 128 ? ya : GREEN_ALPHA);   // yellow has R=255, green R=0
+                if (a) d[i + 3] = a * (d[i] >= 128 ? ya : ga);   // yellow has R=255, green R=0
             }
             vctx.putImageData(img, 0, 0);
         }

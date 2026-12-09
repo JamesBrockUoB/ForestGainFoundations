@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import os
 import random
+import re
 import shutil
 import subprocess
 import tempfile
@@ -13,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import ee
+import numpy as np
 from config import settings
 from dotenv import load_dotenv
 from enums import TileStatus
@@ -24,6 +26,12 @@ from export.drive import (
     rclone_push,
     rclone_read_bytes,
 )
+from export.ground_truth import (
+    gt_label_path,
+    list_gt_tile_ids,
+    read_gt_gain,
+    write_gain_manual,
+)
 from export.labels import submit_label_exports
 from export.metadata import write_tile_metadata
 from export.static import submit_static_exports
@@ -31,7 +39,8 @@ from export.year_chunks import expand_product_keys, is_chunked, split_chunk_file
 from gee.cleanup import _cleanup_failed_tile
 from gee_datasets.registry import Datasets
 from labels.gain import build_gain_layer
-from registry.store import _get_db, update_tile
+from registry.store import _get_db, load_registry_entry
+from registry.store import update_tile as _registry_update_tile
 from tessera.tessera import (
     TesseraNoDataError,
     TesseraPermanentError,
@@ -41,6 +50,40 @@ from tessera.tessera import (
 from tiling.grid import crs_transform, tile_geom
 
 load_dotenv(dotenv_path=Path(__file__).resolve().parent.parent.parent / ".env")
+
+
+# Validation (manual ground-truth) exports must never touch the registry or the training tiles.
+_no_registry = threading.local()
+
+
+def update_tile(*args: Any, **kwargs: Any) -> None:
+    if getattr(_no_registry, "on", False):
+        return
+    _registry_update_tile(*args, **kwargs)
+
+
+def _val_local_root() -> Path:
+    return settings.data_dir / (
+        os.getenv("VAL_LOCAL_OUTPUT_DIR", "val_tiles") + settings.stream_suffix
+    )
+
+
+def _val_dest(out_dir: str | None) -> str:
+    """Where validation tiles go: --out-dir, else <HPC_REMOTE>/holdout_tiles (the training --holdout_dir default)."""
+    p = out_dir or f"{settings.hpc_remote}/holdout_tiles"
+    if settings.hpc_path and p.rstrip("/") == str(settings.hpc_path).rstrip("/"):
+        raise RuntimeError(
+            "validation out-dir must differ from the training tile destination"
+        )
+    return p
+
+
+def _default_train_dirs() -> list[str]:
+    """<HPC_REMOTE>/<DRIVE_FOLDER>, plus the current stream's training folder if it differs."""
+    dirs = [f"{settings.hpc_remote}/{settings.base_drive_folder}"]
+    if settings.hpc_path:
+        dirs.append(str(settings.hpc_path))
+    return list(dict.fromkeys(d.rstrip("/") for d in dirs))
 
 
 def _local_root(season_suffix: bool = True) -> Path:
@@ -334,10 +377,27 @@ def process_tile(
     ds: Datasets,
     logger: logging.Logger,
     local_output: bool = False,
+    gt_labels_dir: Path | None = None,
+    val_dest: str | None = None,
 ) -> str:
     tile_id = tile["tile_id"]
     geom = tile_geom(tile)
     ct = crs_transform(tile)
+
+    # gt_labels_dir set = validation tile: a normal tile (weak labels/gain_confidence.tif from GEE) plus
+    # labels/gain_manual.tif from the manual label; output goes to a separate root; the registry is untouched.
+    validation = gt_labels_dir is not None
+    gt_gain = None
+    meta_extra = None
+    if validation:
+        gt_file = gt_label_path(gt_labels_dir, tile_id)
+        gt_gain = read_gt_gain(gt_file, tile)  # fails before anything is submitted
+        meta_extra = {
+            "has_manual_label": True,
+            "manual_label_file": str(gt_file),
+            "manual_gain_pct": float(gt_gain.mean()) * 100,
+        }
+    _no_registry.on = validation
 
     tasks: dict[str, ee.batch.Task] = {}
     output_dir: Path | None = None
@@ -346,15 +406,26 @@ def process_tile(
     rclone_completed = False
 
     try:
+        output_dir = (
+            _val_local_root() / tile_id if validation else get_local_output_dir(tile_id)
+        )
         if local_output:
-            output_dir = get_local_output_dir(tile_id)
             dest_root = str(output_dir.parent)
             full_year_root = str(_local_root(season_suffix=False))
         else:
             if not settings.hpc_path:
                 raise RuntimeError("HPC_PATH is not configured")
-            output_dir = get_local_output_dir(tile_id)
-            dest_root = settings.hpc_path
+            dest_root = val_dest if validation else settings.hpc_path
+            if validation and not val_dest:
+                raise RuntimeError("validation export needs val_dest")
+            if (
+                validation
+                and ":" not in dest_root
+                and Path(dest_root).resolve() == output_dir.parent.resolve()
+            ):
+                raise RuntimeError(
+                    "staging folder equals the destination; set VAL_LOCAL_OUTPUT_DIR to something else"
+                )
             full_year_root = f"{settings.hpc_remote}/{settings.base_drive_folder}"
 
         reused_aee, reused_tessera_years = _reuse_full_year_embeddings(
@@ -539,7 +610,26 @@ def process_tile(
                 ):
                     raise RuntimeError("failed to push embeddings")
 
+        if validation:
+            gt_out = output_dir / "labels" / "gain_manual.tif"
+            weak_bytes = (
+                (output_dir / "labels" / "gain_confidence.tif").read_bytes()
+                if local_output
+                else rclone_read_bytes(
+                    f"{dest_root}/{tile_id}/labels/gain_confidence.tif", logger
+                )
+            )
+            if weak_bytes is None:
+                raise RuntimeError("could not read the weak gain_confidence.tif")
+            write_gain_manual(gt_gain, tile, gt_out, weak_bytes)
+            if not local_output and not rclone_push(
+                str(gt_out), f"{dest_root}/{tile_id}/labels/gain_manual.tif", logger
+            ):
+                raise RuntimeError("failed to push gain_manual.tif")
+
         required_product_keys = list(tasks.keys())
+        if validation:
+            required_product_keys.append("labels/gain_manual")
         if reused_aee:
             required_product_keys.extend(
                 f"embeddings/aee_{year}" for year in settings.years
@@ -556,7 +646,7 @@ def process_tile(
         logger.info(f"{tile_id} | rcloning complete")
 
         if local_output:
-            write_tile_metadata(tile, output_dir, logger)
+            write_tile_metadata(tile, output_dir, logger, extra=meta_extra)
         else:
             remote_labels_dir = f"{dest_root}/{tile_id}/labels"
             gain_bytes = rclone_read_bytes(
@@ -568,7 +658,7 @@ def process_tile(
                     f"{dest_root} for metadata computation"
                 )
 
-            write_tile_metadata(tile, output_dir, logger, gain_bytes)
+            write_tile_metadata(tile, output_dir, logger, gain_bytes, extra=meta_extra)
             if not rclone_push(
                 str(output_dir / "metadata.json"),
                 f"{dest_root}/{tile_id}/metadata.json",
@@ -601,6 +691,16 @@ def process_tile(
         return str(TileStatus.COMPLETE)
 
     except TesseraPermanentError as exc:
+        if validation:
+            return _abort_validation_tile(
+                tile_id,
+                f"TESSERA unreadable: {exc}",
+                logger,
+                tasks,
+                output_dir,
+                t_tessera,
+                cancel_event,
+            )
         # Bad upstream data: retrying cannot help, so reject and move on.
         return _cleanup_failed_tile(
             tile_id=tile_id,
@@ -617,6 +717,16 @@ def process_tile(
 
     except Exception as exc:
         logger.debug(f"{tile_id} | traceback", exc_info=True)
+        if validation:
+            return _abort_validation_tile(
+                tile_id,
+                f"{type(exc).__name__}: {exc}",
+                logger,
+                tasks,
+                output_dir,
+                t_tessera,
+                cancel_event,
+            )
         return _cleanup_failed_tile(
             tile_id=tile_id,
             reason=f"processing failed: {type(exc).__name__}: {exc}",
@@ -632,6 +742,261 @@ def process_tile(
         # Whatever temp folders the tile's downloads created are no longer needed (only once TESSERA has stopped).
         if t_tessera is None or not t_tessera.is_alive():
             clear_scratch_tmp()
+        _no_registry.on = False
+
+
+def _abort_validation_tile(
+    tile_id: str,
+    reason: str,
+    logger: logging.Logger,
+    tasks: dict[str, ee.batch.Task],
+    output_dir: Path | None,
+    tessera_thread: threading.Thread | None,
+    cancel_event: threading.Event,
+) -> str:
+    """Failure path for validation tiles: stop work and delete local partials, but leave
+    the registry alone (the shared cleanup would flag/reject the training registry entry).
+    """
+    logger.error(f"{tile_id} | validation export failed: {reason}")
+    cancel_event.set()
+    for task in tasks.values():
+        try:
+            task.cancel()
+        except Exception:
+            pass
+    if tessera_thread is not None:
+        tessera_thread.join()
+    if output_dir is not None:
+        shutil.rmtree(output_dir, ignore_errors=True)
+    return str(TileStatus.FAILED)
+
+
+_TILE_KEYS = (
+    "tile_id",
+    "xi",
+    "yi",
+    "x_min_m",
+    "y_min_m",
+    "x_max_m",
+    "y_max_m",
+    "min_lon",
+    "min_lat",
+    "max_lon",
+    "max_lat",
+)
+
+
+# Matches both tile_<xi>_<yi> and suffixed ids (e.g. other imagery streams).
+_TILE_ID_RE = re.compile(r"^tile_(-?\d+)_(-?\d+)")
+
+
+def _list_tile_ids(root: str) -> set[str]:
+    """Tile folder names under a local or rclone directory. Raises if it can't be listed."""
+    if ":" in root:
+        result = subprocess.run(
+            ["rclone", "lsf", "--dirs-only", root], capture_output=True, text=True
+        )
+        if result.returncode != 0:
+            raise RuntimeError(f"could not list {root}: {result.stderr.strip()[:200]}")
+        names = [n.rstrip("/") for n in result.stdout.splitlines()]
+    else:
+        names = [p.name for p in Path(root).iterdir() if p.is_dir()]
+    return {n for n in names if _TILE_ID_RE.match(n)}
+
+
+def _training_tiles(
+    train_dirs: list[str], ignore: set[str], entries: list[dict]
+) -> list[dict]:
+    """Bounds of every tile folder in train_dirs, derived from the grid index in its name."""
+    ids: set[str] = set()
+    for root in train_dirs:
+        found = _list_tile_ids(root)
+        if not found:  # almost certainly the wrong path, so don't pass the check
+            raise RuntimeError(f"no tile folders found in {root}")
+        ids |= found
+
+    ref = entries[0]
+    width = ref["x_max_m"] - ref["x_min_m"]
+    height = ref["y_max_m"] - ref["y_min_m"]
+
+    def origin(xi: int, yi: int) -> tuple[float, float]:
+        return (
+            ref["x_min_m"] + (xi - int(ref["xi"])) * width,
+            ref["y_min_m"] + (yi - int(ref["yi"])) * height,
+        )
+
+    # Confirm the regular-grid assumption on the rows we do have.
+    for e in entries:
+        x, y = origin(int(e["xi"]), int(e["yi"]))
+        if abs(x - e["x_min_m"]) > 0.01 or abs(y - e["y_min_m"]) > 0.01:
+            raise RuntimeError(f"{e['tile_id']} does not fit a regular grid")
+
+    rows = []
+    for tid in sorted(ids - ignore):
+        x, y = origin(*map(int, _TILE_ID_RE.match(tid).groups()))
+        # 1 cm inset so float error can't make touching neighbours "overlap"
+        rows.append(
+            {
+                "tile_id": tid,
+                "x_min_m": x + 0.01,
+                "y_min_m": y + 0.01,
+                "x_max_m": x + width - 0.01,
+                "y_max_m": y + height - 0.01,
+            }
+        )
+    return rows
+
+
+def find_training_overlaps(
+    entries: list[dict], train: list[dict], buffer_m: float = 0.0
+) -> dict[str, list[str]]:
+    """{ground-truth tile id: ids of training tiles whose bounds intersect it, grown by buffer_m on every side}.
+    buffer_m=0 flags the same cell or real overlap only; touching edges count only with buffer_m > 0
+    (2560 m also catches the 8 neighbouring cells)."""
+    if not train:
+        return {}
+    b = np.array(
+        [[r["x_min_m"], r["y_min_m"], r["x_max_m"], r["y_max_m"]] for r in train],
+        dtype=float,
+    )
+    ids = [r["tile_id"] for r in train]
+    out: dict[str, list[str]] = {}
+    for e in entries:
+        hit = (
+            (b[:, 0] < e["x_max_m"] + buffer_m)
+            & (b[:, 2] > e["x_min_m"] - buffer_m)
+            & (b[:, 1] < e["y_max_m"] + buffer_m)
+            & (b[:, 3] > e["y_min_m"] - buffer_m)
+        )
+        if hit.any():
+            out[e["tile_id"]] = [ids[i] for i in np.flatnonzero(hit)]
+    return out
+
+
+def run_validation(
+    labels_dir: Path,
+    logger: logging.Logger,
+    local_output: bool = False,
+    tile_id: str | None = None,
+    limit: int | None = None,
+    force: bool = False,
+    out_dir: str | None = None,
+    buffer_m: float = 0.0,
+    skip_overlapping: bool = False,
+    allow_overlap: bool = False,
+    ignore_ids: str | None = None,
+    train_dirs: list[str] | None = None,
+) -> None:
+    """Export a validation tile for every <tile_id>.tif in labels_dir: a normal tile (weak labels/gain_confidence.tif)
+    plus labels/gain_manual.tif holding the manual label."""
+    ids = list_gt_tile_ids(labels_dir)
+    if tile_id:
+        ids = [i for i in ids if i == tile_id]
+    if limit:
+        ids = ids[:limit]
+    if not ids:
+        logger.error(f"No label tifs found in {labels_dir}")
+        return
+
+    if local_output:
+        dest_root = str(_val_local_root())
+    else:
+        dest_root = _val_dest(out_dir)
+        logger.info(f"Validation tiles -> {dest_root}")
+        if not check_hpc_available(dest_root, logger):
+            logger.error(f"HPC destination unreachable: {dest_root}")
+            return
+
+    entries, unknown = [], []
+    for tid in ids:
+        entry = load_registry_entry(tid)
+        if not entry or any(k not in entry for k in _TILE_KEYS):
+            unknown.append(tid)
+        else:
+            entries.append(entry)
+
+    # Leakage guard: manual (holdout) tiles must not overlap tiles in the training directories.
+    if not allow_overlap and entries:
+        train_dirs = train_dirs or _default_train_dirs()
+        if dest_root.rstrip("/") in {d.rstrip("/") for d in train_dirs}:
+            raise RuntimeError("validation destination is a training directory")
+        logger.info(f"Overlap check against: {', '.join(train_dirs)}")
+        ignore = set(Path(ignore_ids).read_text().split()) if ignore_ids else set()
+        ignore = {i.rstrip("/") for i in ignore}  # tolerate `rclone lsf` output
+        train = _training_tiles(train_dirs, ignore, entries)
+        overlaps = find_training_overlaps(entries, train, buffer_m)
+        if overlaps:
+            for tid, hits in sorted(overlaps.items()):
+                logger.error(
+                    f"{tid} overlaps training tiles {hits[:5]}{' ...' if len(hits) > 5 else ''}"
+                )
+            if not skip_overlapping:
+                logger.error(
+                    f"{len(overlaps)} of {len(entries)} ground-truth tiles overlap exported training tiles "
+                    f"(buffer {buffer_m:g} m, {len(train):,} training tiles checked). Nothing exported. "
+                    f"--skip-overlapping exports the rest; --allow-overlap disables this check."
+                )
+                return
+            entries = [e for e in entries if e["tile_id"] not in overlaps]
+            logger.warning(f"Skipping {len(overlaps)} overlapping tiles")
+        else:
+            logger.info(
+                f"Overlap check passed: {len(entries)} ground-truth tiles clear of "
+                f"{len(train):,} training tiles (buffer {buffer_m:g} m)"
+            )
+
+    tiles, done, stale = [], [], []
+    for entry in entries:
+        tid = entry["tile_id"]
+        if not force and _dest_file_exists(dest_root, f"{tid}/metadata.json"):
+            if _dest_file_exists(dest_root, f"{tid}/labels/gain_manual.tif"):
+                done.append(tid)
+            else:
+                stale.append(tid)
+        else:
+            tiles.append(entry)
+    if unknown:
+        logger.warning(
+            f"{len(unknown)} labels have no full tile row in the registry "
+            f"(tile id mismatch with the labelling app?), skipped: {unknown[:10]}"
+        )
+    if stale:
+        logger.warning(
+            f"{len(stale)} tiles already exist at the destination WITHOUT gain_manual.tif (old export?), "
+            f"skipped. Delete them or use --force to re-export: {stale[:10]}"
+        )
+    if done:
+        logger.info(
+            f"{len(done)} validation tiles already exported, skipped (--force to redo)"
+        )
+    if not tiles:
+        logger.info("Nothing to export.")
+        return
+
+    ds = Datasets()
+    failed = []
+    for i, tile in enumerate(tiles, 1):
+        logger.info(f"Validation tile {i}/{len(tiles)}: {tile['tile_id']}")
+        try:
+            status = process_tile(
+                tile,
+                ds,
+                logger,
+                local_output,
+                gt_labels_dir=labels_dir,
+                val_dest=dest_root,
+            )
+        except (
+            Exception
+        ) as exc:  # bad label file etc.: raised before any export started
+            logger.error(f"{tile['tile_id']} | skipped: {type(exc).__name__}: {exc}")
+            status = str(TileStatus.FAILED)
+        if status not in (str(TileStatus.COMPLETE), str(TileStatus.TESSERA_MISSING)):
+            failed.append(tile["tile_id"])
+        time.sleep(0.2)
+    logger.info(
+        f"Validation export done: {len(tiles) - len(failed)} ok, {len(failed)} failed {failed}"
+    )
 
 
 def run_local(

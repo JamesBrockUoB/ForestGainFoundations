@@ -565,6 +565,7 @@ def write_tile_metadata(
     output_dir: Path,
     logger: logging.Logger,
     gain_confidence_bytes: bytes | None = None,
+    extra: dict[str, Any] | None = None,
 ) -> None:
     if gain_confidence_bytes is None:
         gain_confidence_bytes = (
@@ -572,6 +573,8 @@ def write_tile_metadata(
         ).read_bytes()
 
     metadata = _compute_tile_metadata(tile, gain_confidence_bytes)
+    if extra:
+        metadata.update(extra)
     with open(output_dir / "metadata.json", "w") as f:
         json.dump(metadata, f, indent=2)
     logger.info(f"{tile['tile_id']} | metadata written")

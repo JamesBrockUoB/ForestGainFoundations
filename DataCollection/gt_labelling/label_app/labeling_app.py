@@ -4,6 +4,7 @@ import json
 import os
 import queue
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import ee
@@ -46,6 +47,10 @@ CACHE_DIR = Path("./tile_cache")
 LABELS_DIR = Path("./ground_truth_masks")
 QUEUE_PATH = Path("./annotation_queue.csv")
 REJECTED_PATH = Path("./rejected_tiles.csv")  # tiles skipped via "Regenerate this tile"
+EXCLUDED_COUNTRIES_PATH = Path(
+    "./excluded_countries.json"
+)  # countries dropped from sampling
+UNKNOWN_COUNTRY = ("unknown", "", "nan", "none")
 DEFAULT_BIN_EDGES = "0, 1, 5, 10, 25, 50, 100"
 PREFETCH_AHEAD = 2
 LABELS_DIR.mkdir(exist_ok=True, parents=True)
@@ -66,8 +71,20 @@ CLOUD_SCORE_THRESH = 0.6
 SCENE_CLOUDY_PCT_MAX = 60
 SNOW_NDSI_THRESH, SNOW_NIR_MIN, SNOW_GREEN_MIN = 0.4, 1100, 1000
 LEAF_ON = ("05-01", "10-01")
-DW_COLLECTION = "GOOGLE/DYNAMICWORLD/V1"
 YEAR_A, YEAR_B = 2017, 2024
+
+# Deadtrees tree-cover assets (one 0-255 byte image per year); /2.55 in _dt_cover gives percent, as in the registry.
+DT_ASSET = "projects/symbolic-base-346316/assets/dt_tree_cover_{year}_v5"
+DT_COVER_SCALE = 100.0  # cover arrays are in percent
+DELTA_DEFAULT = 50  # pp, matches GAIN_MIN_DELTA in generate_aois.py
+
+# Cloud/snow screening of candidate tiles (stratified sample + "Regenerate this tile")
+CLEAR_CACHE = CACHE_DIR / "tile_clear_fraction.json"
+CLEAR_SCALE = 20  # m, reduceRegions scale for the clear-sky check
+CLEAR_MIN_DEFAULT = (
+    90  # % of pixels with >= 1 clear leaf-on observation, required in BOTH years
+)
+REGEN_MAX_CHECKS = 40  # max candidates cloud-checked per band when regenerating a tile
 
 WAYBACK_CONFIG_URL = (
     "https://s3-us-west-2.amazonaws.com/config.maptiles.arcgis.com/waybackconfig.json"
@@ -107,25 +124,17 @@ BASEMAPS = {
 }
 
 S2_A, S2_B = f"S2 {YEAR_A} RGB", f"S2 {YEAR_B} RGB"
-DW_A, DW_B = f"DW trees {YEAR_A} (prob)", f"DW trees {YEAR_B} (prob)"
+DT_A, DT_B = f"Deadtrees cover {YEAR_A}", f"Deadtrees cover {YEAR_B}"
 GAIN_RECORDS = "Gain records"
 NDVI = f"NDVI Delta ({YEAR_B} - {YEAR_A})"
 LAYERS = {
     S2_B: f"s2_{S2_COMPOSITE}_leafon_{YEAR_B}",
     S2_A: f"s2_{S2_COMPOSITE}_leafon_{YEAR_A}",
-    DW_B: "dw_2024",
-    DW_A: "dw_2017",
+    DT_B: f"dt_pct_{YEAR_B}_v2",
+    DT_A: f"dt_pct_{YEAR_A}_v2",
     NDVI: "ndvi_delta",
     GAIN_RECORDS: "gain_conf_hrl_woodland",
 }
-START = "Starting mask"
-DW_NT_A = f"DW {YEAR_A} non-tree mask"
-DW_T_B = f"DW {YEAR_B} tree mask"
-DERIVED = [START, DW_NT_A, DW_T_B]
-
-
-def dw_name(year):
-    return DW_A if year == YEAR_A else DW_B
 
 
 @st.cache_resource
@@ -295,25 +304,28 @@ def _peak_ndvi(geom, year):
     )
 
 
-def _dw_trees(geom, year):
+def _dt_cover(year):
     return (
-        ee.ImageCollection(DW_COLLECTION)
-        .filterDate(f"{year}-{LEAF_ON[0]}", f"{year}-{LEAF_ON[1]}")
-        .filterBounds(geom)
-        .select("trees")
-        .mean()
-        .rename("p")
+        ee.Image(DT_ASSET.format(year=year))
+        .select(0)
+        .divide(2.55)
+        .unmask(0)
+        .rename("cover")
     )
 
 
-def _gain_asset():
+def _gain_assets():
+    """All HRL gain assets that exist; the layer is their union so a missing footprint in one can't blank it."""
+    found = []
     for a in GAIN_ASSETS:
         try:
             ee.data.getAsset(a)
-            return ee.Image(a)
+            found.append(ee.Image(a))
         except Exception:
             continue
-    raise RuntimeError("gain asset not found: " + ", ".join(GAIN_ASSETS))
+    if not found:
+        raise RuntimeError("gain asset not found: " + ", ".join(GAIN_ASSETS))
+    return found
 
 
 def _layer_image(layer, geom):
@@ -321,22 +333,30 @@ def _layer_image(layer, geom):
         return _s2_rgb(geom, YEAR_B), ["B4", "B3", "B2"]
     if layer == S2_A:
         return _s2_rgb(geom, YEAR_A), ["B4", "B3", "B2"]
-    if layer == DW_B:
-        return _dw_trees(geom, YEAR_B), ["p"]
-    if layer == DW_A:
-        return _dw_trees(geom, YEAR_A), ["p"]
+    if layer == DT_B:
+        return _dt_cover(YEAR_B), ["cover"]
+    if layer == DT_A:
+        return _dt_cover(YEAR_A), ["cover"]
     if layer == NDVI:
         return _peak_ndvi(geom, YEAR_B).subtract(_peak_ndvi(geom, YEAR_A)).rename(
             "dndvi"
         ), ["dndvi"]
     if layer == GAIN_RECORDS:
-        hrl = _gain_asset()
-        hrl_gain = hrl.select(0).gt(0).unmask(0).toFloat().resample("bilinear").gt(0.5)
-        hrl_conf = hrl.select(1).unmask(0).toFloat().max(1)
-        woodland = (
-            ee.Image(WOODLAND_SUPPLEMENT_ASSET).select(0).gt(0).unmask(0).toFloat()
+        # unmask(0, False) fills outside an asset's footprint as well; with the default (sameFootprint=True)
+        # an asset that doesn't cover the tile stays masked and masks the whole max() result.
+        # No bilinear resample: these assets are sparse (masked except at gain pixels), and bilinear
+        # resampling masks any output pixel with a masked neighbour, which erases small patches.
+        combined = (
+            ee.Image(WOODLAND_SUPPLEMENT_ASSET)
+            .select(0)
+            .gt(0)
+            .unmask(0, False)
+            .toFloat()
         )
-        combined = hrl_gain.multiply(hrl_conf).max(woodland)
+        for hrl in _gain_assets():
+            hrl_gain = hrl.select(0).gt(0).unmask(0, False).toFloat()
+            hrl_conf = hrl.select(1).unmask(0, False).toFloat().max(1)
+            combined = combined.max(hrl_gain.multiply(hrl_conf))
         return combined.rename("gain_conf"), ["gain_conf"]
     raise KeyError(layer)
 
@@ -393,7 +413,7 @@ def get_layer(tile_id, layer, x_min, y_min, x_max, y_max):
 
 
 class _Prefetcher:
-    LAYERS = (S2_B, S2_A, DW_B, DW_A)
+    LAYERS = (S2_B, S2_A, DT_B, DT_A)
 
     def __init__(self):
         self.jobs, self.pending, self.lock = queue.Queue(), set(), threading.Lock()
@@ -449,6 +469,120 @@ def fill_small_holes(mask, max_px):
     small[0] = False
     small[border] = False
     return mask | small[lab]
+
+
+# ---- cloud / snow screening of candidate tiles -------------------------------------------------------
+def _clear_obs(geom, year):
+    """1 where >= 1 clear (cloud + snow free) leaf-on observation exists, i.e. the composite pixel is not blank."""
+    return (
+        _masked_s2(geom, f"{year}-{LEAF_ON[0]}", f"{year}-{LEAF_ON[1]}", snow=True)
+        .select("B4")
+        .count()
+        .gt(0)
+        .unmask(0)
+        .rename(f"clear_{year}")
+    )
+
+
+def _load_clear():
+    try:
+        return json.loads(CLEAR_CACHE.read_text())
+    except Exception:
+        return {}
+
+
+def tile_clear_fractions(tile_ids):
+    """{tile_id: [clear share in YEAR_A, clear share in YEAR_B]}; computed in Earth Engine, cached on disk."""
+    cache = _load_clear()
+    todo = [t for t in dict.fromkeys(tile_ids) if t not in cache]
+    if todo:
+        init_ee()
+
+        def run(chunk):
+            fc = ee.FeatureCollection(
+                [
+                    ee.Feature(
+                        ee.Geometry.Rectangle(list(TILE_BOUNDS[t]), "EPSG:3035", False),
+                        {"tile_id": t},
+                    )
+                    for t in chunk
+                ]
+            )
+            geom = fc.geometry()
+            img = ee.Image.cat([_clear_obs(geom, YEAR_A), _clear_obs(geom, YEAR_B)])
+            feats = img.reduceRegions(
+                collection=fc,
+                reducer=ee.Reducer.mean(),
+                scale=CLEAR_SCALE,
+                tileScale=4,
+            ).getInfo()["features"]
+            return {
+                f["properties"]["tile_id"]: [
+                    f["properties"].get(f"clear_{YEAR_A}"),
+                    f["properties"].get(f"clear_{YEAR_B}"),
+                ]
+                for f in feats
+            }
+
+        chunks = [todo[i : i + 10] for i in range(0, len(todo), 10)]
+        with ThreadPoolExecutor(max_workers=4) as ex:
+            for res in ex.map(run, chunks):
+                cache.update(res)
+        for t in todo:
+            cache.setdefault(t, [None, None])
+        tmp = CLEAR_CACHE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(cache))
+        os.replace(tmp, CLEAR_CACHE)
+    return {t: cache[t] for t in tile_ids}
+
+
+def clear_pct(v):
+    """Worst-year clear share in %, or None if unknown."""
+    return None if not v else round(100 * min(x or 0 for x in v), 1)
+
+
+def clear_ok(v, min_clear):
+    p = clear_pct(v)
+    return p is not None and p >= min_clear
+
+
+def pick_clear(ids, need, min_clear, batch=10):
+    """First `need` ids (in the given order) that pass the cloud screen; checks lazily in small batches."""
+    out, i = [], 0
+    while len(out) < need and i < len(ids):
+        chunk = ids[i : i + batch]
+        i += len(chunk)
+        fr = tile_clear_fractions(chunk)
+        out += [t for t in chunk if clear_ok(fr[t], min_clear)]
+    return out[:need]
+
+
+def select_clear(order, wanted, min_clear):
+    """Per stratum keep the first wanted[s] tiles of order[s] (random order) that pass the screen; failures
+    are replaced from later in the same stratum. Batched across strata. Returns (kept, n_rejected).
+    """
+    kept = {s: [] for s in wanted}
+    pos = {s: 0 for s in wanted}
+    rejected = 0
+    while True:
+        batch = {}
+        for s, n in wanted.items():
+            need = n - len(kept[s])
+            limit = min(
+                len(order[s]), 10 * n + 20
+            )  # don't crawl a whole stratum that is mostly cloudy
+            if need > 0 and pos[s] < limit:
+                batch[s] = order[s][pos[s] : min(pos[s] + need, limit)]
+                pos[s] += len(batch[s])
+        if not batch:
+            return kept, rejected
+        fr = tile_clear_fractions([t for ids in batch.values() for t in ids])
+        for s, ids in batch.items():
+            for t in ids:
+                if clear_ok(fr[t], min_clear):
+                    kept[s].append(t)
+                else:
+                    rejected += 1
 
 
 def saved_path(tile_id):
@@ -643,6 +777,16 @@ for _k, _v in st.session_state.pop("_pending", {}).items():
     st.session_state[_k] = _v
 
 TILE_SET = set(gdf_projected["tile_id"])
+TILE_BOUNDS = {
+    str(t): (float(a), float(b), float(c), float(d))
+    for t, a, b, c, d in zip(
+        gdf_projected["tile_id"],
+        gdf_projected["x_min_m"],
+        gdf_projected["y_min_m"],
+        gdf_projected["x_max_m"],
+        gdf_projected["y_max_m"],
+    )
+}
 
 
 def set_queue(tile_ids):
@@ -724,11 +868,98 @@ def parse_bin_edges(text):
     return edges
 
 
-def regen_current_tile():
-    """Swap the current tile in the queue for an unused one from the same country and gain band.
+def load_excluded_countries():
+    try:
+        return {str(c) for c in json.loads(EXCLUDED_COUNTRIES_PATH.read_text())}
+    except Exception:
+        return set()
 
-    If that band is exhausted, the nearest band in the same country is used. Returns
-    (new_tile_id, message); new_tile_id is None when nothing could be swapped.
+
+def excluded_countries():
+    return set(st.session_state.get("excluded_countries", []))
+
+
+def save_excluded_countries(countries):
+    EXCLUDED_COUNTRIES_PATH.write_text(json.dumps(sorted(countries), indent=2))
+
+
+def on_excluded_change():
+    save_excluded_countries(excluded_countries())
+
+
+if "excluded_countries" not in st.session_state:
+    st.session_state["excluded_countries"] = sorted(load_excluded_countries())
+
+
+def _pick_replacement(
+    i, tiles, countries, codes, used, other_country, min_clear, gain_ok
+):
+    """Pick an unused tile that passes the cloud/snow screen to replace tile index i.
+
+    other_country=False: same country as tile i.  other_country=True: any other, non-excluded country.
+    Same gain band first, then the nearest band. Returns (row_index, band_code, None) or (None, None, reason).
+    """
+    country, cur_band = countries[i], int(codes[i])
+    if other_country:
+        unknown = (
+            pd.Series(countries)
+            .str.strip()
+            .str.lower()
+            .isin(UNKNOWN_COUNTRY)
+            .to_numpy()
+        )
+        pool = (
+            (countries != country)
+            & ~unknown
+            & ~np.isin(countries, list(excluded_countries()))
+        )
+        where = "any other (non-excluded) country"
+    else:
+        pool = countries == country
+        where = country
+    pool = pool & (codes >= 0) & gain_ok & ~np.isin(tiles, list(used))
+    if not pool.any():
+        return (
+            None,
+            None,
+            f"No unused tiles left in {where}, so this tile can't be replaced.",
+        )
+
+    rng = np.random.default_rng()
+    try:
+        for b in sorted(
+            set(codes[pool].tolist()), key=lambda b: (abs(b - cur_band), b)
+        ):
+            cand = rng.permutation(np.flatnonzero(pool & (codes == b)))[
+                :REGEN_MAX_CHECKS
+            ]
+            if min_clear > 0:
+                with st.spinner(
+                    "Checking cloud/snow cover of replacement candidates..."
+                ):
+                    ok = set(pick_clear([str(tiles[k]) for k in cand], 1, min_clear))
+                cand = [k for k in cand if str(tiles[k]) in ok][:1]
+            else:
+                cand = list(cand[:1])
+            if cand:
+                return int(cand[0]), b, None
+    except Exception as exc:
+        return None, None, f"Cloud check failed: {str(exc)[:200]}"
+    return (
+        None,
+        None,
+        f"No unused tile in {where} passes the cloud/snow screen "
+        f"(>= {min_clear}% clear in {YEAR_A} and {YEAR_B}).",
+    )
+
+
+def regen_current_tile(skip_country=False):
+    """Swap the current tile in the queue for an unused one.
+
+    Default: same country and gain band (nearest band if that one is used up).
+    skip_country=True: the current tile's country is added to the excluded list, and the tile (plus any other
+    unsaved queue tiles from that country) is swapped for tiles from different countries in the same band.
+    Returns (new_tile_id, message); new_tile_id is None when nothing could be swapped.
     """
     cur = st.session_state.selected_tile_id
     queue = list(st.session_state["queue_ids"])
@@ -756,61 +987,108 @@ def regen_current_tile():
     labels = band.astype(str).to_numpy()
     tiles = gdf["tile_id"].astype(str).to_numpy()
     countries = gdf["country"].astype(str).to_numpy()
+    row_of = {str(t): k for k, t in enumerate(tiles)}
 
-    hit = np.flatnonzero(tiles == cur)
-    if not len(hit):
+    if cur not in row_of:
         return None, "Current tile not found in the tile index."
-    i = int(hit[0])
-    country, cur_band = countries[i], int(codes[i])
-    if country.strip().lower() in ("unknown", "", "nan", "none"):
+    i = row_of[cur]
+    country = countries[i]
+    if country.strip().lower() in UNKNOWN_COUNTRY:
         return None, "Current tile has no known country."
-    if cur_band < 0:
+    if int(codes[i]) < 0:
         return None, "Current tile has no gain value, so its band is unknown."
 
     used = set(queue) | SAVED | load_rejected()
-    pool = (countries == country) & (codes >= 0) & ~np.isin(tiles, list(used))
-    if not pool.any():
-        return (
-            None,
-            f"No unused tiles left in {country}, so this tile can't be regenerated.",
-        )
-
-    # same band first, then the nearest band in the same country
-    pick_band = min(set(codes[pool].tolist()), key=lambda b: (abs(b - cur_band), b))
-    j = int(np.random.default_rng().choice(np.flatnonzero(pool & (codes == pick_band))))
-    new_id = str(tiles[j])
-    same_band = pick_band == cur_band
-
-    queue[queue.index(cur)] = new_id
-    set_queue(queue)
-    pd.DataFrame({"tile_id": sorted(load_rejected() | {cur})}).to_csv(
-        REJECTED_PATH, index=False
+    min_clear = st.session_state.get("min_clear_pct", CLEAR_MIN_DEFAULT)
+    gain_ok = np.nan_to_num(gains.to_numpy(float)) > st.session_state.get(
+        "min_gain_pct", 0.0
     )
+
+    # tiles to replace: just the current one, or (skip) every unsaved queue tile from the same country
+    todo = [cur]
+    if skip_country:
+        todo += [
+            t
+            for t in queue
+            if t != cur
+            and t in row_of
+            and tile_status(t) == 0
+            and countries[row_of[t]] == country
+        ]
+
+    swaps = []  # (old_id, new_row, same_band)
+    for t in todo:
+        ti = row_of[t]
+        j, b, err = _pick_replacement(
+            ti, tiles, countries, codes, used, skip_country, min_clear, gain_ok
+        )
+        if j is None:
+            if not swaps:
+                return None, err
+            break
+        used.add(str(tiles[j]))
+        swaps.append((t, j, b == int(codes[ti])))
+
+    for old, j, _ in swaps:
+        queue[queue.index(old)] = str(tiles[j])
+    set_queue(queue)
+    pd.DataFrame(
+        {"tile_id": sorted(load_rejected() | {old for old, _, _ in swaps})}
+    ).to_csv(REJECTED_PATH, index=False)
+
+    if skip_country:
+        excl = excluded_countries() | {country}
+        save_excluded_countries(excl)
+        st.session_state["excluded_countries"] = sorted(excl)
 
     # keep the downloadable sample CSV in step with the queue
     prev = st.session_state.get("tile_sample_preview")
-    if prev is not None and cur in set(prev["tile_id"]):
+    if prev is not None:
         prev = prev.copy()
-        m = prev["tile_id"] == cur
-        updates = {
-            "tile_id": new_id,
-            "gain_pct": gdf["gain_pct"].iloc[j],
-            "gain_bin": labels[j],
-            "stratum": f"{country} | {labels[j]}",
-        }
-        if not same_band:  # sampling weights no longer apply to a substituted band
-            updates.update(stratum_population=np.nan, sample_probability=np.nan)
-        for k, v in updates.items():
-            if k in prev.columns:
-                if pd.isna(v) and prev[k].dtype.kind in "iu":
-                    prev[k] = prev[k].astype(float)
-                prev.loc[m, k] = v
+        for old, j, same_band in swaps:
+            if old not in set(prev["tile_id"]):
+                continue
+            m = prev["tile_id"] == old
+            new_id_j = str(tiles[j])
+            updates = {
+                "tile_id": new_id_j,
+                "country": countries[j],
+                "gain_pct": gdf["gain_pct"].iloc[j],
+                "gain_bin": labels[j],
+                "stratum": f"{countries[j]} | {labels[j]}",
+                "clear_pct": clear_pct(_load_clear().get(new_id_j)),
+            }
+            if not same_band or skip_country:
+                # sampling weights no longer apply to a substituted band / country
+                updates.update(stratum_population=np.nan, sample_probability=np.nan)
+            for k, v in updates.items():
+                if k in prev.columns:
+                    if pd.isna(v) and prev[k].dtype.kind in "iu":
+                        prev[k] = prev[k].astype(float)
+                    prev.loc[m, k] = v
         prev = prev.sort_values(["country", "gain_pct"])
         st.session_state["tile_sample_preview"] = prev
         st.session_state["tile_sample_csv"] = prev.to_csv(index=False)
 
-    msg = f"Replaced `{cur}` with `{new_id}` ({country}, gain band {labels[j]})."
-    if not same_band:
+    j0, same0 = swaps[0][1], swaps[0][2]
+    new_id = str(tiles[j0])
+    if skip_country:
+        msg = (
+            f"Skipped {country} (now excluded from sampling). "
+            f"Replaced `{cur}` with `{new_id}` ({countries[j0]}, gain band {labels[j0]})."
+        )
+        if len(swaps) > 1:
+            msg += (
+                f" Also replaced {len(swaps) - 1} other {country} tile(s) in the queue."
+            )
+        if len(todo) > len(swaps):
+            msg += (
+                f" {len(todo) - len(swaps)} more {country} tile(s) could not be replaced "
+                "and are still in the queue."
+            )
+    else:
+        msg = f"Replaced `{cur}` with `{new_id}` ({country}, gain band {labels[j0]})."
+    if not same0:
         msg += (
             f" No unused tiles left in band {labels[i]}, so the nearest band was used."
         )
@@ -859,14 +1137,25 @@ st.sidebar.selectbox(
 )
 
 if queue_ids:
-    if st.sidebar.button(
-        "🔄 Regenerate this tile",
+    _saved_now = tile_status(st.session_state.selected_tile_id) == 1
+    _rc, _sc = st.sidebar.columns(2)
+    _do_regen = _rc.button(
+        "🔄 Regenerate",
         use_container_width=True,
-        disabled=tile_status(st.session_state.selected_tile_id) == 1,
+        disabled=_saved_now,
         help="Swap the current tile for an unused one from the same country and gain band "
         "(nearest band if that one is used up). The skipped tile won't be drawn again.",
-    ):
-        new_id, regen_msg = regen_current_tile()
+    )
+    _do_skip = _sc.button(
+        "🌍 Skip country",
+        use_container_width=True,
+        disabled=_saved_now,
+        help="Exclude this tile's country from sampling and swap this tile (and any other unsaved tiles "
+        "from that country in the queue) for tiles from different countries in the same gain band. "
+        "Undo via 'Excluded countries' in the sample builder.",
+    )
+    if _do_regen or _do_skip:
+        new_id, regen_msg = regen_current_tile(skip_country=_do_skip)
         if new_id is None:
             st.sidebar.warning(regen_msg)
         else:
@@ -891,6 +1180,42 @@ with st.sidebar.expander("🧪 Build a representative annotation sample", expand
     sample_seed = st.number_input(
         "Random seed", min_value=0, max_value=2_147_483_647, value=42, step=1
     )
+    min_clear = st.slider(
+        "Min clear-sky coverage (%)",
+        0,
+        100,
+        CLEAR_MIN_DEFAULT,
+        key="min_clear_pct",
+        help=f"Cloud/snow screen: a tile is only sampled if at least this share of its pixels has a clear "
+        f"leaf-on observation in BOTH {YEAR_A} and {YEAR_B} (Cloud Score+ and snow mask, same as the imagery "
+        f"shown). Also applied to 'Regenerate this tile'. 0 = off.",
+    )
+    min_gain = st.number_input(
+        "Min tile gain % (tile index)",
+        min_value=0.0,
+        max_value=100.0,
+        value=0.0,
+        step=0.5,
+        key="min_gain_pct",
+        help="Tiles whose gain_pct is at or below this are never sampled or used as replacements. "
+        "0 drops tiles with no gain at all, which also removes countries that have none.",
+    )
+    _country_opts = sorted(
+        {
+            c
+            for c in gdf_projected["country"].astype(str)
+            if c.strip().lower() not in UNKNOWN_COUNTRY
+        }
+        | excluded_countries()
+    )
+    st.multiselect(
+        "Excluded countries",
+        _country_opts,
+        key="excluded_countries",
+        on_change=on_excluded_change,
+        help="Never sampled in the stratified list and never used as a replacement tile. Use this for "
+        "countries with no gain/Deadtrees cover (e.g. Iceland). 'Skip country' adds to this list.",
+    )
     new_queue = False
 
     if st.button("Generate stratified tile list"):
@@ -902,12 +1227,18 @@ with st.sidebar.expander("🧪 Build a representative annotation sample", expand
             if len(edges) < 2:
                 raise ValueError("Provide at least two numeric bin edges.")
             gains = pd.to_numeric(gdf_projected["gain_pct"], errors="coerce")
-            known = gdf_projected["country"].notna() & ~gdf_projected["country"].astype(
-                str
-            ).str.strip().str.lower().isin(["unknown", "", "nan", "none"])
+            _cstr = gdf_projected["country"].astype(str)
+            known = (
+                gdf_projected["country"].notna()
+                & ~_cstr.str.strip().str.lower().isin(UNKNOWN_COUNTRY)
+                & ~_cstr.isin(excluded_countries())
+                & (gains.fillna(0) > min_gain)
+            )
             strata = gdf_projected[known].copy()
             if strata.empty:
-                raise ValueError("No tiles with a known country.")
+                raise ValueError(
+                    "No tiles left after the country and min-gain filters."
+                )
             strata["gain_bin"] = pd.cut(
                 gains.clip(lower=edges[0], upper=edges[-1]),
                 bins=edges,
@@ -925,6 +1256,7 @@ with st.sidebar.expander("🧪 Build a representative annotation sample", expand
                 .rename("stratum_population")
             )
             strata = strata.sort_values("_random")
+            strata["_tid"] = strata["tile_id"].astype(str)
             counts = populations.to_dict()
             allocation = {s: 0 for s in counts}
             remaining = min(int(sample_n), len(strata))
@@ -949,16 +1281,33 @@ with st.sidebar.expander("🧪 Build a representative annotation sample", expand
                     allocation[s] += 1
                     used = 1
                 remaining -= used
+            wanted = {s: n for s, n in allocation.items() if n}
+            order = {
+                s: g["_tid"].tolist()
+                for s, g in strata.groupby("stratum", sort=False)
+                if s in wanted
+            }
+            if min_clear > 0:
+                with st.spinner(
+                    "Checking cloud/snow cover of candidate tiles in Earth Engine..."
+                ):
+                    kept, n_rejected = select_clear(order, wanted, min_clear)
+            else:
+                kept = {s: order[s][: wanted[s]] for s in wanted}
+                n_rejected = 0
             parts = []
-            for s, n_take in allocation.items():
-                if n_take:
-                    part = strata[strata["stratum"] == s].head(n_take).copy()
+            for s, ids in kept.items():
+                if ids:
+                    part = strata[strata["_tid"].isin(ids)].copy()
                     part["stratum_population"] = int(counts[s])
-                    part["sample_probability"] = n_take / counts[s]
+                    part["sample_probability"] = len(ids) / counts[s]
                     parts.append(part)
             sample = (
                 pd.concat(parts, ignore_index=True) if parts else strata.head(0).copy()
             )
+            if min_clear > 0 and len(sample):
+                fr = tile_clear_fractions(sample["_tid"].tolist())
+                sample["clear_pct"] = [clear_pct(fr[t]) for t in sample["_tid"]]
             cols = [
                 c
                 for c in [
@@ -969,6 +1318,7 @@ with st.sidebar.expander("🧪 Build a representative annotation sample", expand
                     "stratum",
                     "stratum_population",
                     "sample_probability",
+                    "clear_pct",
                 ]
                 if c in sample.columns
             ]
@@ -979,9 +1329,19 @@ with st.sidebar.expander("🧪 Build a representative annotation sample", expand
                 ["country", "gain_pct"]
             )
             set_queue(sample.sort_values(["country", "gain_pct"])["tile_id"].tolist())
+            short = sum(wanted.values()) - len(sample)
+            st.session_state["_sample_note"] = f"{len(sample)} tiles sampled. " + (
+                f"{n_rejected} candidates rejected as cloudy/snowy (<{min_clear}% clear in "
+                f"{YEAR_A} or {YEAR_B}); {short} slots unfilled."
+                if min_clear > 0
+                else "Cloud screen off."
+            )
             new_queue = True
         except Exception as exc:
             st.error(f"Could not generate sample: {exc}")
+
+    if "_sample_note" in st.session_state:
+        st.caption(st.session_state["_sample_note"])
 
     if "tile_sample_csv" in st.session_state:
         st.download_button(
@@ -1037,6 +1397,18 @@ st.markdown(
     f"Centre: `{tile_lat:.5f}, {tile_lon:.5f}` · "
     f"[Open this tile in Esri Living Atlas Wayback ↗]({esri_wayback_url})"
 )
+_cf = _load_clear().get(tile_id)
+if _cf:
+    _txt = (
+        f"Clear leaf-on coverage: {YEAR_A} {100 * (_cf[0] or 0):.0f}% · "
+        f"{YEAR_B} {100 * (_cf[1] or 0):.0f}%"
+    )
+    if min_clear > 0 and not clear_ok(_cf, min_clear):
+        st.warning(
+            f"☁️ {_txt}: below the {min_clear}% screen. Consider 'Regenerate this tile'."
+        )
+    else:
+        st.caption(_txt)
 
 st.sidebar.markdown("---")
 st.sidebar.subheader("🏷️ What you are labelling")
@@ -1045,18 +1417,9 @@ st.sidebar.caption(
 )
 is_saved = saved_path(tile_id).exists()
 st.sidebar.write("Saved for this tile: " + ("yes" if is_saved else "not yet"))
-start_options = ["Dynamic World", "Blank"] + (["Previously saved"] if is_saved else [])
+start_options = ["Deadtrees", "Blank"] + (["Previously saved"] if is_saved else [])
 start_mode = st.sidebar.radio("Start from", start_options, horizontal=True)
-with st.sidebar.expander("Dynamic World thresholds"):
-    DW_THR = st.slider("Tree if probability >", 0.0, 1.0, 0.5, 0.05)
-    MIN_PX = st.slider("Smallest Dynamic World gain patch to propose (px)", 1, 50, 8)
-    HOLE_PX = st.slider(
-        "Fill enclosed pinholes up to (px)",
-        0,
-        30,
-        1,
-        help="Fills tiny enclosed gaps in the Dynamic World proposal and in the mask when saving. 0 = off.",
-    )
+st.sidebar.caption("Deadtrees thresholds / delta sliders are above the canvas.")
 
 
 def _blend(base, rgb, alpha):
@@ -1072,25 +1435,6 @@ def _tint(mask, colour):
     return out, mask.astype(np.float32)
 
 
-def starting_masks(arrays):
-    blank = np.zeros((SIZE, SIZE), bool)
-    if start_mode == "Previously saved" and is_saved:
-        z = np.load(saved_path(tile_id))
-        return z["gain"], z["ignore"]
-    if (
-        start_mode == "Dynamic World"
-        and arrays.get(DW_A) is not None
-        and arrays.get(DW_B) is not None
-    ):
-        a, b = arrays[DW_A][0], arrays[DW_B][0]
-        valid = np.isfinite(a) & np.isfinite(b)
-        cand = fill_small_holes(
-            (np.nan_to_num(a) <= DW_THR) & (np.nan_to_num(b) > DW_THR) & valid, HOLE_PX
-        )
-        return drop_small(cand, MIN_PX), blank
-    return blank, blank
-
-
 def build_composite_layer(enabled, op):
     canvas = np.zeros((SIZE, SIZE, 3), dtype=np.float32)
     errors, arrays = [], {}
@@ -1104,8 +1448,6 @@ def build_composite_layer(enabled, op):
         return arrays[name]
 
     need = {name for name, on in enabled.items() if on and name in LAYERS}
-    if start_mode == "Dynamic World":
-        need |= {DW_A, DW_B}
     for name in LAYERS:
         if name in need:
             load(name)
@@ -1126,9 +1468,9 @@ def build_composite_layer(enabled, op):
         colour = plt.get_cmap("RdYlGn")(np.clip(np.nan_to_num(d) + 0.5, 0, 1))[..., :3]
         canvas = _blend(canvas, colour, op[NDVI] * np.isfinite(d))
 
-    for name in (DW_A, DW_B):
+    for name in (DT_A, DT_B):
         if enabled.get(name) and arrays.get(name) is not None:
-            p = arrays[name][0]
+            p = arrays[name][0] / DT_COVER_SCALE
             colour = plt.get_cmap("viridis")(np.clip(np.nan_to_num(p), 0, 1))[..., :3]
             canvas = _blend(canvas, colour, op[name] * np.isfinite(p))
 
@@ -1137,10 +1479,8 @@ def build_composite_layer(enabled, op):
         colour = plt.get_cmap("Greens")(0.35 + 0.65 * np.clip(g / 100.0, 0, 1))[..., :3]
         canvas = _blend(canvas, colour, op[GAIN_RECORDS] * (g > 0))
 
-    s_gain, s_ign = starting_masks(arrays)
-
     img = Image.fromarray((np.clip(canvas, 0, 1) * 255).astype(np.uint8))
-    return img.resize((CANVAS, CANVAS), Image.NEAREST), errors, (s_gain, s_ign)
+    return img.resize((CANVAS, CANVAS), Image.NEAREST), errors
 
 
 # NEW: plain S2 RGB for the read-only 2017 pane
@@ -1184,30 +1524,56 @@ def _masks_from_png(data_url):
 
 def _canvas_state(tile_id):
     store = st.session_state.setdefault("_paint_store", {})
-    store.setdefault(tile_id, {"paint": None, "dw": None})
+    store.setdefault(tile_id, {"paint": None, "prop": None})
     return store[tile_id]
 
 
-def build_dw_overlay(tile_id):
-    state = _canvas_state(tile_id)
+def dt_candidate(a_raw, b_raw, rule, start_max, end_min, delta_min):
+    """Gain candidate from Deadtrees cover (percent thresholds), mirroring filtering/gain_rule.py:
+    threshold: start < start_max and end > end_min;  delta: start < start_max and (end - start) >= delta_min.
+    """
+    k = 100.0 / DT_COVER_SCALE
+    a = np.round(np.nan_to_num(a_raw) * k, 3)
+    b = np.round(np.nan_to_num(b_raw) * k, 3)
+    valid = np.isfinite(a_raw) & np.isfinite(b_raw)
+    cand = a < start_max
+    cand &= (b > end_min) if rule == "Threshold" else (np.round(b - a, 3) >= delta_min)
+    return cand & valid
 
+
+def build_dt_overlay(tile_id, params):
+    """Yellow Deadtrees proposal as a PNG data URL (minus anything already painted green). Returns (png, errors)."""
+    rule, start_max, end_min, delta_min, min_px, hole_px = params
+    state = _canvas_state(tile_id)
     green_mask, _ = _masks_from_png(state.get("paint"))
     fresh = np.zeros((SIZE, SIZE), dtype=bool)
 
-    arrays = {}
-    for name in (DW_A, DW_B):
+    arrays, errors = {}, []
+    for name in (DT_A, DT_B):
         arr, err = get_layer(tile_id, name, *BOUNDS)
         if err:
-            continue
-        arrays[name] = arr
+            errors.append(err)
+        else:
+            arrays[name] = arr
 
-    if arrays.get(DW_A) is not None and arrays.get(DW_B) is not None:
-        a, b = arrays[DW_A][0], arrays[DW_B][0]
-        valid = np.isfinite(a) & np.isfinite(b)
-        cand = fill_small_holes(
-            (np.nan_to_num(a) <= DW_THR) & (np.nan_to_num(b) > DW_THR) & valid, HOLE_PX
+    if len(arrays) == 2:
+        cand = dt_candidate(
+            arrays[DT_A][0], arrays[DT_B][0], rule, start_max, end_min, delta_min
         )
-        fresh = drop_small(cand, MIN_PX)
+        fresh = drop_small(fill_small_holes(cand, hole_px), min_px)
+        state["prop_note"] = (
+            f"Proposal: {int(cand.sum())} candidate px, {int(fresh.sum())} after cleanup "
+            f"({100 * fresh.mean():.1f}% of tile). "
+            + " | ".join(
+                f"{y}: median {np.nanmedian(r):.0f}, p95 {np.nanpercentile(r, 95):.0f}, "
+                f"max {np.nanmax(r):.0f}, zeros {100 * np.mean(r == 0):.0f}%, "
+                f"shape {r.shape}"
+                for y, r in (
+                    (YEAR_A, arrays[DT_A][0] * 100 / DT_COVER_SCALE),
+                    (YEAR_B, arrays[DT_B][0] * 100 / DT_COVER_SCALE),
+                )
+            )
+        )
 
     fresh = np.asarray(
         Image.fromarray(fresh.astype(np.uint8)).resize(
@@ -1216,9 +1582,7 @@ def build_dw_overlay(tile_id):
         dtype=bool,
     )
     fresh &= ~green_mask
-
-    state["dw"] = _png_from_masks(np.zeros((PAINT_RES, PAINT_RES), dtype=bool), fresh)
-    return state["dw"]
+    return _png_from_masks(np.zeros((PAINT_RES, PAINT_RES), dtype=bool), fresh), errors
 
 
 st.title("🗺️ EPSG:3035 Spatial Grid & Segmentation Labelling Suite")
@@ -1328,11 +1692,11 @@ with st.expander("📍 Tile map (swipe 2017 / 2024 imagery)", expanded=True):
 st.markdown("---")
 
 with st.expander("🎛️ Layer compositor", expanded=False):
-    default_on = {S2_B, START}
-    default_op = {START: 0.4, GAIN_RECORDS: 0.7}
+    default_on = {S2_B}
+    default_op = {GAIN_RECORDS: 0.7}
     enabled_layers, opacities = {}, {}
     layer_cols = st.columns(3)
-    for i, layer in enumerate(list(LAYERS) + DERIVED):
+    for i, layer in enumerate(LAYERS):
         with layer_cols[i % 3]:
             enabled_layers[layer] = st.checkbox(
                 layer, value=layer in default_on, key=f"en_{layer}"
@@ -1356,7 +1720,7 @@ st.subheader("🛠️ Segmentation tools")
 st.caption(
     "Tool and brush size are in the canvas toolbar. Shortcuts: B P R F E, [ ] for size, Ctrl+Z."
 )
-tool_cols = st.columns([1.5, 1, 1])
+tool_cols = st.columns([1.5, 2.5])
 
 with tool_cols[0]:
     CANVAS = st.select_slider(
@@ -1364,22 +1728,6 @@ with tool_cols[0]:
         options=[512, 768, 1024, 1280],
         key="annotation_canvas_size",
     )
-
-state = _canvas_state(tile_id)
-empty_mask = np.zeros((PAINT_RES, PAINT_RES), dtype=bool)
-
-with tool_cols[1]:
-    if st.button("Refresh DW", key=f"refresh_dw_{tile_id}", use_container_width=True):
-        state["dw_original"] = build_dw_overlay(tile_id)
-        state["dw"] = state["dw_original"]
-        state["canvas_revision"] = state.get("canvas_revision", 0) + 1
-        st.rerun()
-
-with tool_cols[2]:
-    if st.button("Remove DW", key=f"remove_dw_{tile_id}", use_container_width=True):
-        state["dw"] = _png_from_masks(empty_mask, empty_mask)
-        state["canvas_revision"] = state.get("canvas_revision", 0) + 1
-        st.rerun()
 
 CANVAS = int(CANVAS)
 
@@ -1389,6 +1737,59 @@ def canvas_panel():
     st.subheader(f"🎨 Labelling forest gain {YEAR_A} → {YEAR_B}: `{tile_id}`")
     if "_flash" in st.session_state:
         st.success(st.session_state.pop("_flash"))
+
+    # Deadtrees proposal controls. They live inside the fragment, so moving a slider only reruns this
+    # panel (no map / sidebar rerun) and the cached cover arrays are re-thresholded in numpy.
+    st.caption(
+        f"Yellow = Deadtrees proposal: not tree in {YEAR_A} and tree in {YEAR_B}. Moving a slider rebuilds "
+        "the yellow layer (green paint is kept; manual edits to yellow are reset)."
+    )
+    rule = st.radio(
+        "Selection rule",
+        ["Threshold", "Delta"],
+        horizontal=True,
+        key="dt_rule",
+        help=f"Threshold: cover {YEAR_A} < start limit AND cover {YEAR_B} > end limit. "
+        f"Delta: cover {YEAR_A} < start limit AND (cover {YEAR_B} - cover {YEAR_A}) >= delta.",
+    )
+    c1, c2, c3, c4, c5 = st.columns(5)
+    START_MAX = c1.slider(
+        f"Not tree in {YEAR_A}: cover < (%)", 0, 100, 20, key="dt_start_max"
+    )
+    _end = c2.slider(
+        f"Tree in {YEAR_B}: cover > (%)",
+        0,
+        100,
+        50,
+        key="dt_end_min",
+        disabled=rule != "Threshold",
+    )
+    _delta = c3.slider(
+        f"Delta: {YEAR_B} - {YEAR_A} >= (pp)",
+        1,
+        100,
+        DELTA_DEFAULT,
+        key="dt_delta_min",
+        disabled=rule != "Delta",
+    )
+    END_MIN = _end if rule == "Threshold" else None
+    DELTA_MIN = _delta if rule == "Delta" else None
+    MIN_PX = c4.slider("Smallest patch (px)", 1, 50, 8, key="dt_min_px")
+    HOLE_PX = c5.slider(
+        "Fill pinholes up to (px)",
+        0,
+        30,
+        1,
+        key="dt_hole_px",
+        help="Fills tiny enclosed gaps in the proposal and in the mask when saving. 0 = off.",
+    )
+    b1, b2 = st.columns([1, 1, 3])[:2]
+    reapply_clicked = b1.button(
+        "Re-apply proposal", key=f"reapply_{tile_id}", use_container_width=True
+    )
+    remove_clicked = b2.button(
+        "Remove proposal", key=f"remove_{tile_id}", use_container_width=True
+    )
 
     try:
         init_ee()
@@ -1400,11 +1801,11 @@ def canvas_panel():
         )
         memo = st.session_state.get("_comp_memo")
         if memo is not None and memo[0] == comp_key:
-            bg_img, errors, _ = memo[1]
+            bg_img, errors = memo[1]
         else:
             result = build_composite_layer(enabled_layers, opacities)
             st.session_state["_comp_memo"] = (comp_key, result)
-            bg_img, errors, _ = result
+            bg_img, errors = result
     except Exception as e:
         st.error(
             f"Earth Engine could not be started: {e}\n\nRun `earthengine authenticate` once, then restart the app."
@@ -1413,6 +1814,15 @@ def canvas_panel():
 
     for err in errors:
         st.warning("Could not generate " + err)
+
+    if enabled_layers.get(GAIN_RECORDS):
+        _gl, _ = get_layer(tile_id, GAIN_RECORDS, *BOUNDS)
+        if _gl is not None:
+            _n = int((np.nan_to_num(_gl[0]) > 0).sum())
+            st.caption(
+                f"Gain records: {_n:,} px with gain in this tile ({100 * _n / SIZE**2:.2f}%; "
+                f"index says {float(tile_row['gain_pct']):.2f}%)."
+            )
 
     # NEW: 2017 reference pane for the side-by-side view
     left_img = None
@@ -1426,11 +1836,29 @@ def canvas_panel():
 
     if state.get("paint") is None:
         state["paint"] = _png_from_masks(empty, empty)
-    if state.get("dw") is None:
-        state["dw"] = _png_from_masks(empty, empty)
+    if state.get("prop") is None:
+        state["prop"] = _png_from_masks(empty, empty)
+
+    # rebuild the yellow proposal on demand, and automatically whenever a control changes
+    params = (rule, START_MAX, END_MIN, DELTA_MIN, MIN_PX, HOLE_PX)
+    if remove_clicked:
+        state["prop"] = _png_from_masks(empty, empty)
+        state["prop_params"] = params
+        state["canvas_revision"] = state.get("canvas_revision", 0) + 1
+    elif reapply_clicked or (
+        start_mode == "Deadtrees" and state.get("prop_params") != params
+    ):
+        state["prop"], dt_errors = build_dt_overlay(tile_id, params)
+        for err in dt_errors:
+            st.warning("Could not generate " + err)
+        state["prop_params"] = params
+        state["canvas_revision"] = state.get("canvas_revision", 0) + 1
+
+    if state.get("prop_note"):
+        st.caption(state["prop_note"])
 
     green, _ = _masks_from_png(state["paint"])
-    _, yellow = _masks_from_png(state["dw"])
+    _, yellow = _masks_from_png(state["prop"])
     initial_canvas = _png_from_masks(green, yellow)
 
     canvas_token = f"{tile_id}:{CANVAS}:{state.get('canvas_revision', 0)}"
@@ -1449,11 +1877,11 @@ def canvas_panel():
     if result and result.get("token") == canvas_token and result.get("paint"):
         green_mask, yellow_mask = _masks_from_png(result["paint"])
         state["paint"] = _png_from_masks(green_mask, np.zeros_like(green_mask))
-        state["dw"] = _png_from_masks(np.zeros_like(yellow_mask), yellow_mask)
+        state["prop"] = _png_from_masks(np.zeros_like(yellow_mask), yellow_mask)
 
     if st.button("💾 Save forest gain mask", type="primary"):
         green_mask, _ = _masks_from_png(state["paint"])
-        _, yellow_mask = _masks_from_png(state["dw"])
+        _, yellow_mask = _masks_from_png(state["prop"])
 
         visible_gain = green_mask | yellow_mask
         gain_image = Image.fromarray(visible_gain.astype(np.uint8) * 255)
@@ -1490,8 +1918,15 @@ def canvas_panel():
                     "country": str(tile_row.get("country", "Unknown")),
                     "period": [YEAR_A, YEAR_B],
                     "start": start_mode,
-                    "dw_thr": DW_THR,
-                    "min_px": MIN_PX,
+                    "proposal": {
+                        "source": "deadtrees",
+                        "rule": rule,
+                        "start_max_pct": START_MAX,
+                        "end_min_pct": END_MIN,
+                        "delta_min_pp": DELTA_MIN,
+                        "min_px": MIN_PX,
+                        "hole_px": HOLE_PX,
+                    },
                 },
                 f,
                 indent=2,

@@ -6,6 +6,7 @@
 
 # Table of Contents
 - [Preparation](#preparation)
+- [Validation Labels](#validation-tiles-from-manual-ground-truth)
 
 ## Preparation
     
@@ -107,9 +108,26 @@
       - HPC_REMOTE - Remote cluster connection and destination for file porting - the path to the repo's data folder. ideally, set an alias for HPC connection (if working on local machine and uploading to HPC, then use in the form hpc_alias:path, if working on HPC, just use path to data folder, like OUTPUT_DIR)
       - USE_HPC - 0 if local, 1 if processing from a HPC resource
       - EE_CREDENTIALS_PATH - Your Earth Engine credentials for GDrive authorisations
-      - SEARCH_MODE - `asset` for limiting search area to geographic extent of deadtrees.earth product, or `global` for the whole world
       WANDB_USERNAME - Weights and Biases username for model training
       - GAIN_RULE - `threshold` for counting gain as any pixel that starts under the confident non-tree threshold (e.g. 20% DT canopy cover) to over the minimum tree confidence threshold (e.g. 50% DT canopy cover). `delta` counts gain as any pixel that starts under the confident non-tree treshold and it increases DT canopy cover percentage by a minimum delta (e.g. 50) by the end of the period. 
       - LOCAL_OUTPUT_DIR - Default folder in DataCollection/data to store locally exported files - defaults to 'test_tiles'
       - IMAGERY_SEASON - The season for which to gather S1/S2 imagery from. Default is full year, set to `leaf_on` for more consistent phenology at the cost of higher cloud filtering rates.
+      - EVAL_LABELS - `weak` is the default - eval metrics calculated on the default weakly supervised labels. `gt` for labelled ground-truth (if available), `both` to use both and compare metric scores
     </details>
+
+## Validation tiles from manual ground truth
+
+Label tiles in the labelling app; each saved tile writes `ground_truth_masks/<tile_id>.tif`. Then export them:
+
+    python main.py export-validation --labels-dir ground_truth_masks [--out-dir PATH] [--tile-id ID] [--limit N] [--force]
+
+By default tiles go to `<HPC_REMOTE>/holdout_tiles`, which is the training `--holdout_dir`. Each tile is a normal
+exported tile (weak `labels/gain_confidence.tif`) plus `labels/gain_manual.tif` from the manual mask. The
+registry is untouched and finished tiles are skipped; tiles already there without `gain_manual.tif` are skipped
+with a warning (delete them or use `--force`). The mask must match the tile grid exactly, and its file name must
+equal the registry tile id.
+
+Evaluate against either label set:
+
+    EVAL_LABELS=both python train.py ...        # holdout metrics: test_* (weak) and test_gt_* (manual)
+    EVAL_LABELS=both python eval.py CKPT --test_dir <holdout_dir>

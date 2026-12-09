@@ -9,7 +9,7 @@ import pytorch_lightning as pl
 from compute_index_stats import ensure_norm_stats
 from config import DEFAULT_IMAGE_SIZE, SOURCES, YEARS
 from datasets import INDEX_NAMES, MultiTemporalGainDataset, load_index_stats
-from eval import evaluate_checkpoint
+from eval import GT_LABEL_FILE, eval_labels_from_env, evaluate_checkpoint
 from experiments.defaults import RADIOMETRIC_AUGMENT
 from lightning_module import GainDetectionTask
 from losses import LOSS_NAMES, REWEIGHTS, LossConfig, parse_value
@@ -385,6 +385,19 @@ def run_name(args, loss_cfg, years) -> str:
 def train(args):
     if args.conf_filter is not None and args.conf_harden is not None:
         raise SystemExit("--conf_filter and --conf_harden are mutually exclusive")
+    test_labels = (
+        eval_labels_from_env()
+    )  # EVAL_LABELS: which labels the HOLDOUT tiles are scored against
+    if test_labels != "weak" and not args.skip_test_eval:
+        missing = [
+            p.name
+            for p in Path(args.holdout_dir).glob("tile_*")
+            if not (p / "labels" / GT_LABEL_FILE).is_file()
+        ]
+        if missing:
+            raise SystemExit(
+                f"EVAL_LABELS={test_labels} but {len(missing)} holdout tiles have no labels/{GT_LABEL_FILE}: {missing[:5]}"
+            )
     pl.seed_everything(args.seed, workers=True)
     sources = tuple(args.sources)
     years = tuple(sorted(args.years)) if args.years else None
@@ -583,29 +596,41 @@ def train(args):
     ):
         print("--- validation tiles, raw labels ---")
         raw = evaluate_checkpoint(
-            best, test_dir=None, tile_dirs=val_dirs, crop_size=None
+            best, test_dir=None, tile_dirs=val_dirs, crop_size=None, labels="weak"
         )
         logger.log_metrics({f"val_eval_{k}": v for k, v in raw.items()})
     if best and cleaning:
         print("--- validation tiles, cleaned labels ---")
         clean = evaluate_checkpoint(
-            best, test_dir=None, tile_dirs=val_dirs, crop_size=None, **cleaning
+            best,
+            test_dir=None,
+            tile_dirs=val_dirs,
+            crop_size=None,
+            labels="weak",
+            **cleaning,
         )
         logger.log_metrics({f"val_eval_clean_{k}": v for k, v in clean.items()})
 
     # Holdout is not touched by experiment selection when --skip_test_eval is set.
     if best and not args.skip_test_eval:
-        print("--- test set ---")
-        results = evaluate_checkpoint(
-            best, test_dir=Path(args.holdout_dir), crop_size=None
-        )
-        logger.log_metrics({f"test_{k}": v for k, v in results.items()})
-        if cleaning:
-            print("--- test set, cleaned labels ---")
-            clean = evaluate_checkpoint(
-                best, test_dir=Path(args.holdout_dir), crop_size=None, **cleaning
+        # weak labels keep the old test_* names; manual ground truth logs as test_gt_*
+        for lab in ("weak", "gt") if test_labels == "both" else (test_labels,):
+            tag = "test" if lab == "weak" else "test_gt"
+            print(f"--- test set ({lab} labels) ---")
+            results = evaluate_checkpoint(
+                best, test_dir=Path(args.holdout_dir), crop_size=None, labels=lab
             )
-            logger.log_metrics({f"test_clean_{k}": v for k, v in clean.items()})
+            logger.log_metrics({f"{tag}_{k}": v for k, v in results.items()})
+            if cleaning:
+                print(f"--- test set, cleaned labels ({lab}) ---")
+                clean = evaluate_checkpoint(
+                    best,
+                    test_dir=Path(args.holdout_dir),
+                    crop_size=None,
+                    labels=lab,
+                    **cleaning,
+                )
+                logger.log_metrics({f"{tag}_clean_{k}": v for k, v in clean.items()})
     elif args.skip_test_eval:
         print("Skipping holdout evaluation (--skip_test_eval).")
 
