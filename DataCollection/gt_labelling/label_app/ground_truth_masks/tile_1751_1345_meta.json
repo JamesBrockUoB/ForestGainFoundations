@@ -1,0 +1,25 @@
+{
+  "tile_id": "tile_1751_1345",
+  "x_min_m": 4482560.0,
+  "y_min_m": 3443200.0,
+  "x_max_m": 4485120.0,
+  "y_max_m": 3445760.0,
+  "hrl_gain_pct": 1.031494140625,
+  "woodland_pct": null,
+  "gain_pct": 1.031494140625,
+  "country": "Germany",
+  "period": [
+    2017,
+    2024
+  ],
+  "start": "Deadtrees",
+  "proposal": {
+    "source": "deadtrees",
+    "rule": "Delta",
+    "start_max_pct": 20,
+    "end_min_pct": null,
+    "delta_min_pp": 30,
+    "min_px": 5,
+    "hole_px": 1
+  }
+}

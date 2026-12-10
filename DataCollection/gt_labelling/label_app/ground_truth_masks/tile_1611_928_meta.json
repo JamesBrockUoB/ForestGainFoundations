@@ -1,0 +1,25 @@
+{
+  "tile_id": "tile_1611_928",
+  "x_min_m": 4124160.0,
+  "y_min_m": 2375680.0,
+  "x_max_m": 4126720.0,
+  "y_max_m": 2378240.0,
+  "hrl_gain_pct": 7.21435546875,
+  "woodland_pct": null,
+  "gain_pct": 7.21435546875,
+  "country": "Italy",
+  "period": [
+    2017,
+    2024
+  ],
+  "start": "Deadtrees",
+  "proposal": {
+    "source": "deadtrees",
+    "rule": "Delta",
+    "start_max_pct": 20,
+    "end_min_pct": null,
+    "delta_min_pp": 30,
+    "min_px": 5,
+    "hole_px": 1
+  }
+}

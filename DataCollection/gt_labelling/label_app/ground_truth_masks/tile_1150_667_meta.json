@@ -1,0 +1,25 @@
+{
+  "tile_id": "tile_1150_667",
+  "x_min_m": 2944000.0,
+  "y_min_m": 1707520.0,
+  "x_max_m": 2946560.0,
+  "y_max_m": 1710080.0,
+  "hrl_gain_pct": 5.94482421875,
+  "woodland_pct": null,
+  "gain_pct": 5.94482421875,
+  "country": "Spain",
+  "period": [
+    2017,
+    2024
+  ],
+  "start": "Deadtrees",
+  "proposal": {
+    "source": "deadtrees",
+    "rule": "Delta",
+    "start_max_pct": 20,
+    "end_min_pct": null,
+    "delta_min_pp": 30,
+    "min_px": 5,
+    "hole_px": 30
+  }
+}

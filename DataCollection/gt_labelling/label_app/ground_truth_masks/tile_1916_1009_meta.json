@@ -1,0 +1,25 @@
+{
+  "tile_id": "tile_1916_1009",
+  "x_min_m": 4904960.0,
+  "y_min_m": 2583040.0,
+  "x_max_m": 4907520.0,
+  "y_max_m": 2585600.0,
+  "hrl_gain_pct": 5.718994140625,
+  "woodland_pct": null,
+  "gain_pct": 5.718994140625,
+  "country": "Hungary",
+  "period": [
+    2017,
+    2024
+  ],
+  "start": "Deadtrees",
+  "proposal": {
+    "source": "deadtrees",
+    "rule": "Threshold",
+    "start_max_pct": 20,
+    "end_min_pct": 50,
+    "delta_min_pp": null,
+    "min_px": 5,
+    "hole_px": 1
+  }
+}

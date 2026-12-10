@@ -1,0 +1,25 @@
+{
+  "tile_id": "tile_1342_948",
+  "x_min_m": 3435520.0,
+  "y_min_m": 2426880.0,
+  "x_max_m": 3438080.0,
+  "y_max_m": 2429440.0,
+  "hrl_gain_pct": 10.455322265625,
+  "woodland_pct": null,
+  "gain_pct": 10.455322265625,
+  "country": "France",
+  "period": [
+    2017,
+    2024
+  ],
+  "start": "Deadtrees",
+  "proposal": {
+    "source": "deadtrees",
+    "rule": "Delta",
+    "start_max_pct": 20,
+    "end_min_pct": null,
+    "delta_min_pp": 30,
+    "min_px": 3,
+    "hole_px": 1
+  }
+}

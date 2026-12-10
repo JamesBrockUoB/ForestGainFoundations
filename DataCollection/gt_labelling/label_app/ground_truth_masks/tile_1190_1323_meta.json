@@ -1,0 +1,25 @@
+{
+  "tile_id": "tile_1190_1323",
+  "x_min_m": 3046400.0,
+  "y_min_m": 3386880.0,
+  "x_max_m": 3048960.0,
+  "y_max_m": 3389440.0,
+  "hrl_gain_pct": 6.805419921875,
+  "woodland_pct": null,
+  "gain_pct": 6.805419921875,
+  "country": "Ireland",
+  "period": [
+    2017,
+    2024
+  ],
+  "start": "Deadtrees",
+  "proposal": {
+    "source": "deadtrees",
+    "rule": "Delta",
+    "start_max_pct": 20,
+    "end_min_pct": null,
+    "delta_min_pp": 30,
+    "min_px": 5,
+    "hole_px": 1
+  }
+}

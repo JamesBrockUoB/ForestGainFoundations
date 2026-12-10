@@ -1,0 +1,25 @@
+{
+  "tile_id": "tile_2002_1568",
+  "x_min_m": 5125120.0,
+  "y_min_m": 4014080.0,
+  "x_max_m": 5127680.0,
+  "y_max_m": 4016640.0,
+  "hrl_gain_pct": 1.15966796875,
+  "woodland_pct": null,
+  "gain_pct": 1.15966796875,
+  "country": "Estonia",
+  "period": [
+    2017,
+    2024
+  ],
+  "start": "Deadtrees",
+  "proposal": {
+    "source": "deadtrees",
+    "rule": "Threshold",
+    "start_max_pct": 20,
+    "end_min_pct": 50,
+    "delta_min_pp": null,
+    "min_px": 3,
+    "hole_px": 1
+  }
+}

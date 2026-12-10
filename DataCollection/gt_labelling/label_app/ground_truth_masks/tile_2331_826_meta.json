@@ -1,0 +1,25 @@
+{
+  "tile_id": "tile_2331_826",
+  "x_min_m": 5967360.0,
+  "y_min_m": 2114560.0,
+  "x_max_m": 5969920.0,
+  "y_max_m": 2117120.0,
+  "hrl_gain_pct": 10.076904296875,
+  "woodland_pct": null,
+  "gain_pct": 10.076904296875,
+  "country": "Turkey",
+  "period": [
+    2017,
+    2024
+  ],
+  "start": "Deadtrees",
+  "proposal": {
+    "source": "deadtrees",
+    "rule": "Delta",
+    "start_max_pct": 20,
+    "end_min_pct": null,
+    "delta_min_pp": 30,
+    "min_px": 5,
+    "hole_px": 30
+  }
+}

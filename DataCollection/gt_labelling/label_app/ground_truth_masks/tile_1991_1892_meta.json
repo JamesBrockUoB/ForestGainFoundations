@@ -1,0 +1,25 @@
+{
+  "tile_id": "tile_1991_1892",
+  "x_min_m": 5096960.0,
+  "y_min_m": 4843520.0,
+  "x_max_m": 5099520.0,
+  "y_max_m": 4846080.0,
+  "hrl_gain_pct": 5.31005859375,
+  "woodland_pct": null,
+  "gain_pct": 5.31005859375,
+  "country": "Finland",
+  "period": [
+    2017,
+    2024
+  ],
+  "start": "Deadtrees",
+  "proposal": {
+    "source": "deadtrees",
+    "rule": "Delta",
+    "start_max_pct": 20,
+    "end_min_pct": null,
+    "delta_min_pp": 25,
+    "min_px": 3,
+    "hole_px": 1
+  }
+}

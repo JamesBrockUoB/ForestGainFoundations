@@ -47,7 +47,7 @@ from tessera.tessera import (
     download_tessera_until_acquired,
     download_tessera_with_retry,
 )
-from tiling.grid import crs_transform, tile_geom
+from tiling.grid import crs_transform, footprint_bounds_lonlat, tile_geom
 
 load_dotenv(dotenv_path=Path(__file__).resolve().parent.parent.parent / ".env")
 
@@ -847,6 +847,44 @@ def _training_tiles(
     return rows
 
 
+def _tile_from_id(tile_id: str) -> dict | None:
+    """Build a tile row from the id alone, exactly as tiling.grid.build_grid would (x_min = xi * tile_size_m).
+    Used for ground-truth tiles that are not in the registry, e.g. tiles from AOIs the main pipeline rejected.
+    These rows are never written to the registry."""
+    m = _TILE_ID_RE.match(tile_id)
+    if not m or m.group(0) != tile_id:
+        return None
+    xi, yi = int(m.group(1)), int(m.group(2))
+    sz = settings.tile_size_m
+    x0, y0 = float(xi * sz), float(yi * sz)
+    min_lon, min_lat, max_lon, max_lat = footprint_bounds_lonlat(
+        x0, y0, x0 + sz, y0 + sz
+    )
+    return {
+        "tile_id": tile_id,
+        "xi": xi,
+        "yi": yi,
+        "x_min_m": x0,
+        "y_min_m": y0,
+        "x_max_m": x0 + sz,
+        "y_max_m": y0 + sz,
+        "min_lon": min_lon,
+        "min_lat": min_lat,
+        "max_lon": max_lon,
+        "max_lat": max_lat,
+        "biome": "Unknown",
+        "region": "Unknown",
+        "country": "Unknown",
+        "aoi_ids": [],
+        "status": "validation_only",
+        "gee_task_id": None,
+        "submitted_at": None,
+        "completed_at": None,
+        "rejection_reason": None,
+        "error": None,
+    }
+
+
 def find_training_overlaps(
     entries: list[dict], train: list[dict], buffer_m: float = 0.0
 ) -> dict[str, list[str]]:
@@ -907,13 +945,23 @@ def run_validation(
             logger.error(f"HPC destination unreachable: {dest_root}")
             return
 
-    entries, unknown = [], []
+    entries, unknown, from_grid = [], [], []
     for tid in ids:
         entry = load_registry_entry(tid)
         if not entry or any(k not in entry for k in _TILE_KEYS):
+            # not in the registry (e.g. its AOI was rejected by the main pipeline): derive it from the grid
+            entry = _tile_from_id(tid)
+            if entry is not None:
+                from_grid.append(tid)
+        if entry is None:
             unknown.append(tid)
         else:
             entries.append(entry)
+    if from_grid:
+        logger.info(
+            f"{len(from_grid)} labels are not in the registry; tile rows derived from the tile id "
+            f"(registry untouched): {from_grid[:10]}"
+        )
 
     # Leakage guard: manual (holdout) tiles must not overlap tiles in the training directories.
     if not allow_overlap and entries:
@@ -957,8 +1005,7 @@ def run_validation(
             tiles.append(entry)
     if unknown:
         logger.warning(
-            f"{len(unknown)} labels have no full tile row in the registry "
-            f"(tile id mismatch with the labelling app?), skipped: {unknown[:10]}"
+            f"{len(unknown)} labels have an unparseable tile id (expected tile_<xi>_<yi>), skipped: {unknown[:10]}"
         )
     if stale:
         logger.warning(

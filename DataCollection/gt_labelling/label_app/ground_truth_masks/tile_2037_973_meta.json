@@ -1,0 +1,25 @@
+{
+  "tile_id": "tile_2037_973",
+  "x_min_m": 5214720.0,
+  "y_min_m": 2490880.0,
+  "x_max_m": 5217280.0,
+  "y_max_m": 2493440.0,
+  "hrl_gain_pct": 8.1787109375,
+  "woodland_pct": null,
+  "gain_pct": 8.1787109375,
+  "country": "Serbia",
+  "period": [
+    2017,
+    2024
+  ],
+  "start": "Deadtrees",
+  "proposal": {
+    "source": "deadtrees",
+    "rule": "Delta",
+    "start_max_pct": 20,
+    "end_min_pct": null,
+    "delta_min_pp": 25,
+    "min_px": 5,
+    "hole_px": 1
+  }
+}

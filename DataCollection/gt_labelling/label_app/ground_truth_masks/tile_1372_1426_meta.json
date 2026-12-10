@@ -1,0 +1,25 @@
+{
+  "tile_id": "tile_1372_1426",
+  "x_min_m": 3512320.0,
+  "y_min_m": 3650560.0,
+  "x_max_m": 3514880.0,
+  "y_max_m": 3653120.0,
+  "hrl_gain_pct": 15.130615234375,
+  "woodland_pct": 0.0,
+  "gain_pct": 15.130615234375,
+  "country": "United Kingdom",
+  "period": [
+    2017,
+    2024
+  ],
+  "start": "Deadtrees",
+  "proposal": {
+    "source": "deadtrees",
+    "rule": "Delta",
+    "start_max_pct": 20,
+    "end_min_pct": null,
+    "delta_min_pp": 30,
+    "min_px": 5,
+    "hole_px": 30
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "tile_id": "tile_2072_986",
+  "x_min_m": 5304320.0,
+  "y_min_m": 2524160.0,
+  "x_max_m": 5306880.0,
+  "y_max_m": 2526720.0,
+  "hrl_gain_pct": 1.1474609375,
+  "woodland_pct": null,
+  "gain_pct": 1.1474609375,
+  "country": "Romania",
+  "period": [
+    2017,
+    2024
+  ],
+  "start": "Deadtrees",
+  "proposal": {
+    "source": "deadtrees",
+    "rule": "Delta",
+    "start_max_pct": 20,
+    "end_min_pct": null,
+    "delta_min_pp": 25,
+    "min_px": 5,
+    "hole_px": 1
+  }
+}

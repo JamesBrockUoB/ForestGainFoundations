@@ -1,0 +1,25 @@
+{
+  "tile_id": "tile_2266_1041",
+  "x_min_m": 5800960.0,
+  "y_min_m": 2664960.0,
+  "x_max_m": 5803520.0,
+  "y_max_m": 2667520.0,
+  "hrl_gain_pct": 1.2939453125,
+  "woodland_pct": null,
+  "gain_pct": 1.2939453125,
+  "country": "Ukraine",
+  "period": [
+    2017,
+    2024
+  ],
+  "start": "Deadtrees",
+  "proposal": {
+    "source": "deadtrees",
+    "rule": "Threshold",
+    "start_max_pct": 20,
+    "end_min_pct": 50,
+    "delta_min_pp": null,
+    "min_px": 5,
+    "hole_px": 30
+  }
+}

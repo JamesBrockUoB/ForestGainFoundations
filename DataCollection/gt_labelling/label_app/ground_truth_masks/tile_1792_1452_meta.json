@@ -1,0 +1,25 @@
+{
+  "tile_id": "tile_1792_1452",
+  "x_min_m": 4587520.0,
+  "y_min_m": 3717120.0,
+  "x_max_m": 4590080.0,
+  "y_max_m": 3719680.0,
+  "hrl_gain_pct": 5.865478515625,
+  "woodland_pct": null,
+  "gain_pct": 5.865478515625,
+  "country": "Sweden",
+  "period": [
+    2017,
+    2024
+  ],
+  "start": "Deadtrees",
+  "proposal": {
+    "source": "deadtrees",
+    "rule": "Delta",
+    "start_max_pct": 20,
+    "end_min_pct": null,
+    "delta_min_pp": 30,
+    "min_px": 5,
+    "hole_px": 30
+  }
+}

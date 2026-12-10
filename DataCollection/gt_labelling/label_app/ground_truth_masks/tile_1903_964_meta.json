@@ -1,0 +1,25 @@
+{
+  "tile_id": "tile_1903_964",
+  "x_min_m": 4871680.0,
+  "y_min_m": 2467840.0,
+  "x_max_m": 4874240.0,
+  "y_max_m": 2470400.0,
+  "hrl_gain_pct": 1.068115234375,
+  "woodland_pct": null,
+  "gain_pct": 1.068115234375,
+  "country": "Bosnia & Herzegovina",
+  "period": [
+    2017,
+    2024
+  ],
+  "start": "Deadtrees",
+  "proposal": {
+    "source": "deadtrees",
+    "rule": "Threshold",
+    "start_max_pct": 20,
+    "end_min_pct": 50,
+    "delta_min_pp": null,
+    "min_px": 3,
+    "hole_px": 1
+  }
+}

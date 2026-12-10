@@ -1,0 +1,25 @@
+{
+  "tile_id": "tile_2032_1524",
+  "x_min_m": 5201920.0,
+  "y_min_m": 3901440.0,
+  "x_max_m": 5204480.0,
+  "y_max_m": 3904000.0,
+  "hrl_gain_pct": 2.33154296875,
+  "woodland_pct": null,
+  "gain_pct": 2.33154296875,
+  "country": "Latvia",
+  "period": [
+    2017,
+    2024
+  ],
+  "start": "Deadtrees",
+  "proposal": {
+    "source": "deadtrees",
+    "rule": "Threshold",
+    "start_max_pct": 20,
+    "end_min_pct": 50,
+    "delta_min_pp": null,
+    "min_px": 5,
+    "hole_px": 0
+  }
+}

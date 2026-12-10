@@ -1418,7 +1418,14 @@ st.sidebar.caption(
 is_saved = saved_path(tile_id).exists()
 st.sidebar.write("Saved for this tile: " + ("yes" if is_saved else "not yet"))
 start_options = ["Deadtrees", "Blank"] + (["Previously saved"] if is_saved else [])
-start_mode = st.sidebar.radio("Start from", start_options, horizontal=True)
+start_mode = st.sidebar.radio(
+    "Start from",
+    start_options,
+    index=(
+        len(start_options) - 1 if is_saved else 0
+    ),  # open saved tiles on their saved mask
+    horizontal=True,
+)
 st.sidebar.caption("Deadtrees thresholds / delta sliders are above the canvas.")
 
 
@@ -1833,6 +1840,24 @@ def canvas_panel():
 
     state = _canvas_state(tile_id)
     empty = np.zeros((PAINT_RES, PAINT_RES), dtype=bool)
+
+    # Apply "Start from" whenever it changes (and on the first visit to a tile). Nothing used to load
+    # the saved mask, so "Previously saved" showed whatever the Deadtrees/blank state was.
+    if state.get("start_applied") != start_mode:
+        state["start_applied"] = start_mode
+        state["canvas_revision"] = state.get("canvas_revision", 0) + 1
+        state["prop"] = _png_from_masks(empty, empty)
+        if start_mode == "Previously saved":
+            gain_small = np.load(saved_path(tile_id))["gain"].astype(np.uint8)
+            gain_big = np.asarray(
+                Image.fromarray(gain_small * 255).resize(
+                    (PAINT_RES, PAINT_RES), Image.Resampling.NEAREST
+                )
+            )
+            state["paint"] = _png_from_masks(gain_big >= 128, empty)
+        else:
+            state["paint"] = _png_from_masks(empty, empty)
+            state["prop_params"] = None  # Deadtrees: force the proposal to rebuild
 
     if state.get("paint") is None:
         state["paint"] = _png_from_masks(empty, empty)

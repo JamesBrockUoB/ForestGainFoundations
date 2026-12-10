@@ -1,0 +1,25 @@
+{
+  "tile_id": "tile_1893_1055",
+  "x_min_m": 4846080.0,
+  "y_min_m": 2700800.0,
+  "x_max_m": 4848640.0,
+  "y_max_m": 2703360.0,
+  "hrl_gain_pct": 13.4033203125,
+  "woodland_pct": null,
+  "gain_pct": 13.4033203125,
+  "country": "Hungary",
+  "period": [
+    2017,
+    2024
+  ],
+  "start": "Deadtrees",
+  "proposal": {
+    "source": "deadtrees",
+    "rule": "Threshold",
+    "start_max_pct": 20,
+    "end_min_pct": 50,
+    "delta_min_pp": null,
+    "min_px": 5,
+    "hole_px": 1
+  }
+}

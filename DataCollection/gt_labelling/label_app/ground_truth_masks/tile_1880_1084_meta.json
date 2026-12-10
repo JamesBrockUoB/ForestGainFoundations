@@ -1,0 +1,25 @@
+{
+  "tile_id": "tile_1880_1084",
+  "x_min_m": 4812800.0,
+  "y_min_m": 2775040.0,
+  "x_max_m": 4815360.0,
+  "y_max_m": 2777600.0,
+  "hrl_gain_pct": 1.81884765625,
+  "woodland_pct": null,
+  "gain_pct": 1.81884765625,
+  "country": "Austria",
+  "period": [
+    2017,
+    2024
+  ],
+  "start": "Deadtrees",
+  "proposal": {
+    "source": "deadtrees",
+    "rule": "Threshold",
+    "start_max_pct": 20,
+    "end_min_pct": 30,
+    "delta_min_pp": null,
+    "min_px": 1,
+    "hole_px": 1
+  }
+}

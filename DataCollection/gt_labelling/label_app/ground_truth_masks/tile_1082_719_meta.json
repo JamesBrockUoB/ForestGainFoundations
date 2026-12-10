@@ -1,0 +1,25 @@
+{
+  "tile_id": "tile_1082_719",
+  "x_min_m": 2769920.0,
+  "y_min_m": 1840640.0,
+  "x_max_m": 2772480.0,
+  "y_max_m": 1843200.0,
+  "hrl_gain_pct": 14.874267578125,
+  "woodland_pct": null,
+  "gain_pct": 14.874267578125,
+  "country": "Portugal",
+  "period": [
+    2017,
+    2024
+  ],
+  "start": "Deadtrees",
+  "proposal": {
+    "source": "deadtrees",
+    "rule": "Delta",
+    "start_max_pct": 20,
+    "end_min_pct": null,
+    "delta_min_pp": 30,
+    "min_px": 8,
+    "hole_px": 1
+  }
+}

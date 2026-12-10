@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import ee
 from config import settings
-from filtering.gain_rule import gain_image, gain_rule
+from filtering.gain_rule import gain_image
 from gee_datasets.registry import Datasets
 
 

@@ -1,0 +1,25 @@
+{
+  "tile_id": "tile_2012_827",
+  "x_min_m": 5150720.0,
+  "y_min_m": 2117120.0,
+  "x_max_m": 5153280.0,
+  "y_max_m": 2119680.0,
+  "hrl_gain_pct": 4.638671875,
+  "woodland_pct": null,
+  "gain_pct": 4.638671875,
+  "country": "Albania",
+  "period": [
+    2017,
+    2024
+  ],
+  "start": "Deadtrees",
+  "proposal": {
+    "source": "deadtrees",
+    "rule": "Delta",
+    "start_max_pct": 1,
+    "end_min_pct": null,
+    "delta_min_pp": 25,
+    "min_px": 3,
+    "hole_px": 1
+  }
+}

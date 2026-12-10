@@ -1,0 +1,25 @@
+{
+  "tile_id": "tile_1321_1390",
+  "x_min_m": 3381760.0,
+  "y_min_m": 3558400.0,
+  "x_max_m": 3384320.0,
+  "y_max_m": 3560960.0,
+  "hrl_gain_pct": 1.40380859375,
+  "woodland_pct": 0.0,
+  "gain_pct": 1.40380859375,
+  "country": "Isle of Man",
+  "period": [
+    2017,
+    2024
+  ],
+  "start": "Deadtrees",
+  "proposal": {
+    "source": "deadtrees",
+    "rule": "Delta",
+    "start_max_pct": 20,
+    "end_min_pct": null,
+    "delta_min_pp": 30,
+    "min_px": 1,
+    "hole_px": 1
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "tile_id": "tile_1889_1113",
+  "x_min_m": 4835840.0,
+  "y_min_m": 2849280.0,
+  "x_max_m": 4838400.0,
+  "y_max_m": 2851840.0,
+  "hrl_gain_pct": 1.092529296875,
+  "woodland_pct": null,
+  "gain_pct": 1.092529296875,
+  "country": "Slovakia",
+  "period": [
+    2017,
+    2024
+  ],
+  "start": "Deadtrees",
+  "proposal": {
+    "source": "deadtrees",
+    "rule": "Delta",
+    "start_max_pct": 20,
+    "end_min_pct": null,
+    "delta_min_pp": 30,
+    "min_px": 5,
+    "hole_px": 1
+  }
+}

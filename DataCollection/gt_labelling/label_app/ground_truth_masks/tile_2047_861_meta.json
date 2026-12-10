@@ -1,0 +1,25 @@
+{
+  "tile_id": "tile_2047_861",
+  "x_min_m": 5240320.0,
+  "y_min_m": 2204160.0,
+  "x_max_m": 5242880.0,
+  "y_max_m": 2206720.0,
+  "hrl_gain_pct": 1.263427734375,
+  "woodland_pct": null,
+  "gain_pct": 1.263427734375,
+  "country": "Kosovo",
+  "period": [
+    2017,
+    2024
+  ],
+  "start": "Deadtrees",
+  "proposal": {
+    "source": "deadtrees",
+    "rule": "Threshold",
+    "start_max_pct": 20,
+    "end_min_pct": 50,
+    "delta_min_pp": null,
+    "min_px": 5,
+    "hole_px": 0
+  }
+}
