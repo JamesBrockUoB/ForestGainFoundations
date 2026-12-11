@@ -25,6 +25,9 @@ Examples
   python main.py retry-tessera
   python main.py retry-tessera --limit 50
   python main.py retry-tessera --tile-id tile_-363_2324
+  python main.py relabel --limit 5 --local-output
+  python main.py relabel --dest hpc:path/to/tiles --workers 8
+  python main.py relabel --tile-id tile_-363_2324 --force
   python main.py export-validation --labels-dir ground_truth_masks --local-output --limit 3
   python main.py export-validation --labels-dir ground_truth_masks --skip-overlapping
   python main.py reset --status failed
@@ -72,6 +75,15 @@ Retry-tessera
   --limit N
   --local-output
 
+Relabel (redo gain_confidence.tif + metadata.json for exported tiles)
+---------------------------------------------------------------------
+  --dest DIR         (tile folders found here are relabeled; default HPC_PATH)
+  --tile-id TILE_ID
+  --limit N          (tiles relabeled this run; already-current tiles don't count)
+  --workers N        (default 4)
+  --force
+  --local-output
+
 Export-validation
 -----------------
   --labels-dir DIR   (required)
@@ -107,6 +119,7 @@ import ee
 from config import settings
 from end_to_end import run_pipeline
 from enums import TileStatus
+from export.relabel import run_relabel
 from export.tasks import retry_tessera_missing, run_hpc, run_local, run_validation
 from filtering.tasks import run_filter_hpc, run_filter_local
 from gee.auth import get_ee_credentials
@@ -436,6 +449,21 @@ def cmd_retry_tessera(args: argparse.Namespace) -> None:
     )
 
 
+def cmd_relabel(args: argparse.Namespace) -> None:
+    """Re-export labels/gain_confidence.tif (and metadata.json) for already exported tiles."""
+    logger = setup_logging("relabel")
+    init_ee()
+    run_relabel(
+        logger,
+        dest=args.dest,
+        limit=args.limit,
+        tile_id=args.tile_id,
+        local_output=args.local_output,
+        force=args.force,
+        workers=args.workers,
+    )
+
+
 def cmd_export_validation(args: argparse.Namespace) -> None:
     """Export validation tiles: normal tiles plus labels/gain_manual.tif from the manual masks."""
     logger = setup_logging("export_validation")
@@ -696,6 +724,42 @@ def build_parser() -> argparse.ArgumentParser:
         help="Check/write embeddings under DataCollection/data/test_tiles instead of HPC.",
     )
 
+    rl_p = sub.add_parser(
+        "relabel",
+        help="Redo the weak label (gain_confidence.tif) and metadata.json for every tile "
+        "folder in a data dir, using the current gain rule (no other products touched)",
+    )
+    rl_p.add_argument("--tile-id", default=None, help="Only this tile (exact match).")
+    rl_p.add_argument(
+        "--dest",
+        default=None,
+        help="Data dir holding the tile folders to relabel (local path or rclone remote:path). "
+        "Default: HPC_PATH, or the local tile root with --local-output. Tiles are taken from the folders "
+        "found here, not from the registry.",
+    )
+    rl_p.add_argument(
+        "--limit",
+        default=None,
+        type=int,
+        help="Max tiles to relabel this run (tiles already on the current label spec don't count).",
+    )
+    rl_p.add_argument(
+        "--workers",
+        default=4,
+        type=int,
+        help="Tiles relabeled concurrently (default: 4).",
+    )
+    rl_p.add_argument(
+        "--force",
+        action="store_true",
+        help="Relabel even tiles whose metadata already records the current label spec.",
+    )
+    rl_p.add_argument(
+        "--local-output",
+        action="store_true",
+        help="Default --dest to DataCollection/data/test_tiles instead of HPC_PATH.",
+    )
+
     val_p = sub.add_parser(
         "export-validation",
         help="Export validation tiles from manually labelled masks (<labels-dir>/<tile_id>.tif)",
@@ -805,6 +869,7 @@ if __name__ == "__main__":
         "run": cmd_run,
         "pipeline": cmd_pipeline,
         "retry-tessera": cmd_retry_tessera,
+        "relabel": cmd_relabel,
         "export-validation": cmd_export_validation,
         "reset": cmd_reset,
     }
