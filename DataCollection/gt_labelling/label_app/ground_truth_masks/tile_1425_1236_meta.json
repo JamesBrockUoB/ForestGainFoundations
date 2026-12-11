@@ -1,13 +1,13 @@
 {
-  "tile_id": "tile_1321_1390",
-  "x_min_m": 3381760.0,
-  "y_min_m": 3558400.0,
-  "x_max_m": 3384320.0,
-  "y_max_m": 3560960.0,
-  "hrl_gain_pct": 1.40380859375,
+  "tile_id": "tile_1425_1236",
+  "x_min_m": 3648000.0,
+  "y_min_m": 3164160.0,
+  "x_max_m": 3650560.0,
+  "y_max_m": 3166720.0,
+  "hrl_gain_pct": 1.007080078125,
   "woodland_pct": 0.0,
-  "gain_pct": 1.40380859375,
-  "country": "Isle of Man",
+  "gain_pct": 1.007080078125,
+  "country": "Unknown",
   "period": [
     2017,
     2024
@@ -19,7 +19,7 @@
     "start_max_pct": 20,
     "end_min_pct": null,
     "delta_min_pp": 30,
-    "min_px": 1,
+    "min_px": 5,
     "hole_px": 1
   }
 }
