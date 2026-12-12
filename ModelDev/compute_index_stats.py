@@ -1,7 +1,7 @@
 """Fit the (lo, hi) = (p1, p99) scaling for the raw S1/S2 bands and the derived indices from TRAINING tiles only, and
 store it in index_stats.json ("bands" and "norm" blocks). "forest_tc" is preserved.
 
-    python compute_index_stats.py --data_dir ../DataCollection/data/forest_gain_tiles --val_frac 0.2 --split_seed 0
+    python compute_index_stats.py --data_dir ../DataCollection/data/forest_gain_tiles_leaf_on --val_frac 0.2 --split_seed 0
 
 Uses every training tile and every pixel (no subsampling).
 train.py calls ensure_norm_stats() and fits whatever is missing, so running this by hand is only needed to refit.
@@ -125,7 +125,9 @@ def ensure_norm_stats(
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--data_dir", default="../DataCollection/data/forest_gain_tiles")
+    p.add_argument(
+        "--data_dir", default="../DataCollection/data/forest_gain_tiles_leaf_on"
+    )
     p.add_argument("--val_frac", type=float, default=0.2)
     p.add_argument("--split_seed", type=int, default=0)
     p.add_argument("--sources", nargs="+", default=["s1", "s2"])

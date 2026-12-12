@@ -25,7 +25,7 @@ class Settings:
 
     gee_project: str = field(default_factory=lambda: os.getenv("GEE_PROJECT", ""))
     base_drive_folder: str = field(
-        default_factory=lambda: os.getenv("DRIVE_FOLDER", "forest_gain_tiles")
+        default_factory=lambda: os.getenv("DRIVE_FOLDER", "forest_gain_tiles_leaf_on")
     )
     drive_remote: str = field(
         default_factory=lambda: os.getenv("DRIVE_REMOTE", "gdrive")

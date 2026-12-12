@@ -103,7 +103,7 @@
       - TILE_PIXELS - 256
       - NUM_WORKERS - 2 - used on HPC for scaling AOI generation and filtering - still limited by GEE concurrency, so set to 2 to be cautious
       - TILE_SCALE - 10
-      - DRIVE_FOLDER - Your output folder for data to be collected in GDrive (e.g. forest_gain_tiles)
+      - DRIVE_FOLDER - Your output folder for data to be collected in GDrive (e.g. forest_gain_tiles_leaf_on)
       - DRIVE_REMOTE - gdrive
       - HPC_REMOTE - Remote cluster connection and destination for file porting - the path to the repo's data folder. ideally, set an alias for HPC connection (if working on local machine and uploading to HPC, then use in the form hpc_alias:path, if working on HPC, just use path to data folder, like OUTPUT_DIR)
       - USE_HPC - 0 if local, 1 if processing from a HPC resource

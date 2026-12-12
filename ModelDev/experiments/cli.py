@@ -77,7 +77,9 @@ def _common_parser() -> argparse.ArgumentParser:
     t.add_argument("--patience", type=int, default=20)
     t.add_argument("--batch-size", type=int, default=8)
     t.add_argument(
-        "--data-dir", nargs="+", default=["../DataCollection/data/forest_gain_tiles"]
+        "--data-dir",
+        nargs="+",
+        default=["../DataCollection/data/forest_gain_tiles_leaf_on"],
     )
     t.add_argument("--holdout-dir", default="../DataCollection/data/holdout_tiles")
     t.add_argument("--split-seed", type=int, default=0)
