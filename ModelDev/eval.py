@@ -154,6 +154,7 @@ def evaluate_checkpoint(
     task = GainDetectionTask.load_from_checkpoint(
         checkpoint_path,
         map_location=device,
+        weights_only=False,
     )
     task.eval()
     task.freeze()
@@ -238,7 +239,9 @@ def generate_gain_map(
 ):
     """Gain probability GeoTIFF for one tile (center crop if crop_size is set)."""
     device = get_device()
-    task = GainDetectionTask.load_from_checkpoint(checkpoint_path, map_location=device)
+    task = GainDetectionTask.load_from_checkpoint(
+        checkpoint_path, map_location=device, weights_only=False
+    )
     task.eval()
     task.to(device)
 
