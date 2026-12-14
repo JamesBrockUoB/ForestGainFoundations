@@ -7,7 +7,7 @@ import torch
 from datasets import MultiTemporalGainDataset
 from lightning_module import GainDetectionTask
 from losses import pixel_weights
-from metrics import summarise
+from metrics import BoundaryAccumulator, summarise
 from torch.utils.data import DataLoader
 from utils import get_device
 
@@ -197,6 +197,9 @@ def evaluate_checkpoint(
     )
 
     samples = []  # per tile: (probs, targets, weights) of the valid pixels, on the CPU
+    boundary = (
+        BoundaryAccumulator()
+    )  # boundary metrics need the 2D masks, not the flattened pixels
 
     with torch.no_grad():
         for batch in test_loader:
@@ -217,8 +220,14 @@ def evaluate_checkpoint(
                 vb = valid[b]
                 if vb.any():
                     samples.append((probs[b].cpu()[vb], targets[b][vb], weights[b][vb]))
+                    boundary.add(
+                        probs[b].cpu().numpy() > threshold,
+                        targets[b].cpu().numpy(),
+                        vb.cpu().numpy(),
+                    )
 
     results = summarise(samples, threshold, weighted=soft)
+    results.update(boundary.result())
     if soft:
         results.update(
             {
@@ -289,7 +298,7 @@ if __name__ == "__main__":
 
     p = argparse.ArgumentParser(description="Evaluate a checkpoint on a tile folder")
     p.add_argument("checkpoint")
-    p.add_argument("--test_dir", default="../DataCollection/data/holdout_tiles")
+    p.add_argument("--test_dir", default="../DataCollection/data/holdout_tiles_leaf_on")
     p.add_argument("--threshold", type=float, default=0.5)
     p.add_argument("--min_gain_px", type=int, default=0)
     p.add_argument("--fill_holes_px", type=int, default=0)

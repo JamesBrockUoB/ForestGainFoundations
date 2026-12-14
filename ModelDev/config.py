@@ -59,3 +59,6 @@ DEFAULT_BATCH_SIZE = 8
 DEFAULT_LR = 3e-4
 
 EMBEDDING_ABS_MAX = 30.0  # Tessera legit max ~20
+
+BOUNDARY_TOLERANCES = (1, 2, 3)  # pixels
+PIXEL_M = 10.0  # metres per pixel

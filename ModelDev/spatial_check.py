@@ -1,6 +1,6 @@
 """How close are the validation and holdout tiles to the training tiles?  Run from ModelDev (reads only raster headers):
 
-    python spatial_check.py --data_dir ../DataCollection/data/test_tiles --holdout_dir ../DataCollection/data/holdout_tiles
+    python spatial_check.py --data_dir ../DataCollection/data/test_tiles --holdout_dir ../DataCollection/data/holdout_tiles_leaf_on --val_frac 0.2 --split_seed 0
 
 Reproduces the training split (utils.split_tiles with the same val_frac / split_seed) and reports, in km, the distance from
 each validation tile and each holdout tile to its NEAREST training tile (train-to-train nearest-neighbour distance is the
@@ -47,7 +47,9 @@ def report(name, d):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--data_dir", default="../DataCollection/data/test_tiles")
-    p.add_argument("--holdout_dir", default="../DataCollection/data/holdout_tiles")
+    p.add_argument(
+        "--holdout_dir", default="../DataCollection/data/holdout_tiles_leaf_on"
+    )
     p.add_argument("--val_frac", type=float, default=0.2)
     p.add_argument("--split_seed", type=int, default=0)
     a = p.parse_args()

@@ -14,7 +14,7 @@ are evaluated on the same tile directories and target gain labels. The dataset's
 
 Example:
   python compare_embedding_checkpoints.py \
-    --test_root ../DataCollection/data/holdout_tiles \
+    --test_root ../DataCollection/data/holdout_tiles_leaf_on \
     --model alphaearth=checkpoints/alphaearth.ckpt \
     --model tessera=checkpoints/tessera.ckpt \
     --out_dir embedding_comparison \
@@ -62,13 +62,13 @@ import traceback
 from pathlib import Path
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import rasterio
 import torch
-
 from datasets import MultiTemporalGainDataset
 from lightning_module import GainDetectionTask
 from utils import get_device
@@ -109,9 +109,15 @@ def confusion_metrics(truth, pred, valid):
     accuracy = (tp + tn) / (tp + tn + fp + fn) if tp + tn + fp + fn else 0.0
     return {
         "valid_pixels": int(valid.sum()),
-        "TP": tp, "FP": fp, "TN": tn, "FN": fn,
-        "precision": precision, "recall": recall, "F1": f1,
-        "IoU": iou, "accuracy": accuracy,
+        "TP": tp,
+        "FP": fp,
+        "TN": tn,
+        "FN": fn,
+        "precision": precision,
+        "recall": recall,
+        "F1": f1,
+        "IoU": iou,
+        "accuracy": accuracy,
     }
 
 
@@ -129,7 +135,9 @@ def raster_profile(tile_dir: Path, shape):
         h, w = shape
         if (h, w) != (src.height, src.width):
             if h > src.height or w > src.width:
-                raise ValueError(f"Prediction shape {shape} exceeds reference raster {(src.height, src.width)}")
+                raise ValueError(
+                    f"Prediction shape {shape} exceeds reference raster {(src.height, src.width)}"
+                )
             top, left = (src.height - h) // 2, (src.width - w) // 2
             profile.update(
                 height=h,
@@ -153,8 +161,9 @@ def safe_tile_key(tile_dir: Path):
     return re.sub(r"[^A-Za-z0-9_.-]+", "_", tile_dir.name)
 
 
-def save_pairwise_comparison(path_png, path_tif, truth, valid, pred_a, pred_b,
-                             name_a, name_b, profile):
+def save_pairwise_comparison(
+    path_png, path_tif, truth, valid, pred_a, pred_b, name_a, name_b, profile
+):
     both_tp = truth & pred_a & pred_b & valid
     a_only_tp = truth & pred_a & ~pred_b & valid
     b_only_tp = truth & ~pred_a & pred_b & valid
@@ -215,37 +224,63 @@ def micro_summary(df, model_names):
         tp, fp, tn, fn = (int(sub[k].sum()) for k in ("TP", "FP", "TN", "FN"))
         precision = tp / (tp + fp) if tp + fp else 0.0
         recall = tp / (tp + fn) if tp + fn else 0.0
-        f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
+        f1 = (
+            2 * precision * recall / (precision + recall) if precision + recall else 0.0
+        )
         iou = tp / (tp + fp + fn) if tp + fp + fn else 0.0
         accuracy = (tp + tn) / (tp + tn + fp + fn) if tp + tn + fp + fn else 0.0
-        rows.append({
-            "model": name, "tiles_evaluated": int(sub["tile"].nunique()),
-            "valid_pixels": int(sub["valid_pixels"].sum()),
-            "TP": tp, "FP": fp, "TN": tn, "FN": fn,
-            "micro_precision": precision, "micro_recall": recall,
-            "micro_F1": f1, "micro_IoU": iou, "micro_accuracy": accuracy,
-            "macro_precision": sub["precision"].mean(),
-            "macro_recall": sub["recall"].mean(),
-            "macro_F1": sub["F1"].mean(),
-            "macro_IoU": sub["IoU"].mean(),
-            "macro_accuracy": sub["accuracy"].mean(),
-        })
+        rows.append(
+            {
+                "model": name,
+                "tiles_evaluated": int(sub["tile"].nunique()),
+                "valid_pixels": int(sub["valid_pixels"].sum()),
+                "TP": tp,
+                "FP": fp,
+                "TN": tn,
+                "FN": fn,
+                "micro_precision": precision,
+                "micro_recall": recall,
+                "micro_F1": f1,
+                "micro_IoU": iou,
+                "micro_accuracy": accuracy,
+                "macro_precision": sub["precision"].mean(),
+                "macro_recall": sub["recall"].mean(),
+                "macro_F1": sub["F1"].mean(),
+                "macro_IoU": sub["IoU"].mean(),
+                "macro_accuracy": sub["accuracy"].mean(),
+            }
+        )
     return pd.DataFrame(rows)
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--test_root", required=True, help="Directory containing tile_* folders")
-    parser.add_argument("--model", action="append", type=parse_model, required=True,
-                        help="Repeat: --model NAME=checkpoint.ckpt. First model is the delta baseline.")
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument(
+        "--test_root", required=True, help="Directory containing tile_* folders"
+    )
+    parser.add_argument(
+        "--model",
+        action="append",
+        type=parse_model,
+        required=True,
+        help="Repeat: --model NAME=checkpoint.ckpt. First model is the delta baseline.",
+    )
     parser.add_argument("--out_dir", default="embedding_comparison")
     parser.add_argument("--threshold", type=float, default=0.5)
     parser.add_argument("--crop_size", type=int, default=None)
-    parser.add_argument("--device", default=None, help="Defaults to project utils.get_device()")
+    parser.add_argument(
+        "--device", default=None, help="Defaults to project utils.get_device()"
+    )
     parser.add_argument("--min_gain_px", type=int, default=0)
     parser.add_argument("--fill_holes_px", type=int, default=0)
-    parser.add_argument("--max_plots", type=int, default=0,
-                        help="Limit pairwise PNGs per tile; 0 means all tiles.")
+    parser.add_argument(
+        "--max_plots",
+        type=int,
+        default=0,
+        help="Limit pairwise PNGs per tile; 0 means all tiles.",
+    )
     args = parser.parse_args()
 
     if not 0 <= args.threshold <= 1:
@@ -258,7 +293,9 @@ def main():
             parser.error(f"Checkpoint for {name} not found: {ckpt}")
 
     root = Path(args.test_root)
-    tile_dirs = sorted(p for p in root.iterdir() if p.is_dir() and p.name.startswith("tile_"))
+    tile_dirs = sorted(
+        p for p in root.iterdir() if p.is_dir() and p.name.startswith("tile_")
+    )
     if not tile_dirs:
         parser.error(f"No tile_* directories found in {root}")
 
@@ -315,7 +352,9 @@ def main():
                 else:
                     # Labels and valid coverage must match across source-specific datasets.
                     if gt.shape != truth.shape or not np.array_equal(gt, truth):
-                        raise ValueError("Target gain mask differs between model datasets")
+                        raise ValueError(
+                            "Target gain mask differs between model datasets"
+                        )
                     if vm.shape != valid.shape or not np.array_equal(vm, valid):
                         raise ValueError(
                             "gain_valid differs between model datasets. "
@@ -334,13 +373,23 @@ def main():
                 pred = probs >= args.threshold
                 per_model[name] = pred
 
-                write_raster(pred_dir / f"{key}__{name}_prob.tif",
-                             probs, profile, "float32")
+                write_raster(
+                    pred_dir / f"{key}__{name}_prob.tif", probs, profile, "float32"
+                )
                 binary_out = np.where(vm, pred.astype(np.uint8), 255).astype(np.uint8)
-                write_raster(pred_dir / f"{key}__{name}_mask.tif",
-                             binary_out, profile, "uint8", nodata=255)
+                write_raster(
+                    pred_dir / f"{key}__{name}_mask.tif",
+                    binary_out,
+                    profile,
+                    "uint8",
+                    nodata=255,
+                )
 
-                row = {"tile": tile_id, "model": name, **confusion_metrics(gt, pred, vm)}
+                row = {
+                    "tile": tile_id,
+                    "model": name,
+                    **confusion_metrics(gt, pred, vm),
+                }
                 row["sources"] = ",".join(sources_by_model[name])
                 rows.append(row)
             except Exception as exc:
@@ -367,11 +416,19 @@ def main():
                 save_pairwise_comparison(
                     cmp_dir / f"{key}__{pair_key}.png",
                     cmp_dir / f"{key}__{pair_key}_errors.tif",
-                    truth, valid, pa, pb, a, b, profile,
+                    truth,
+                    valid,
+                    pa,
+                    pb,
+                    a,
+                    b,
+                    profile,
                 )
 
     if not rows:
-        raise SystemExit("No successful predictions. Check the checkpoint and dataset errors.")
+        raise SystemExit(
+            "No successful predictions. Check the checkpoint and dataset errors."
+        )
 
     df = pd.DataFrame(rows)
     df.to_csv(out / "per_tile_metrics_long.csv", index=False)
@@ -393,12 +450,18 @@ def main():
             if baseline in pair_df[metric].columns and other in pair_df[metric].columns:
                 both = pair_df[metric][[baseline, other]].dropna()
                 for tile, values in both.iterrows():
-                    deltas.append({
-                        "tile": tile, "baseline": baseline, "comparison": other,
-                        "metric": metric, "baseline_value": values[baseline],
-                        "comparison_value": values[other],
-                        "comparison_minus_baseline": values[other] - values[baseline],
-                    })
+                    deltas.append(
+                        {
+                            "tile": tile,
+                            "baseline": baseline,
+                            "comparison": other,
+                            "metric": metric,
+                            "baseline_value": values[baseline],
+                            "comparison_value": values[other],
+                            "comparison_minus_baseline": values[other]
+                            - values[baseline],
+                        }
+                    )
     pd.DataFrame(deltas).to_csv(out / "paired_deltas_vs_first_model.csv", index=False)
 
     pair_summary = []
@@ -431,7 +494,9 @@ def main():
             "Embedding comparisons measure complete modality/training configurations.",
         ],
     }
-    (out / "run_summary.json").write_text(json.dumps(summary_json, indent=2, default=str))
+    (out / "run_summary.json").write_text(
+        json.dumps(summary_json, indent=2, default=str)
+    )
     if errors:
         pd.DataFrame(errors).to_csv(out / "inference_errors.csv", index=False)
 

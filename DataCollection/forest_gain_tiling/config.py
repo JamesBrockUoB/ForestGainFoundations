@@ -96,7 +96,7 @@ class Settings:
     # Supported values: "full_year" (January 1–December 31; legacy default)
     # and "leaf_on" (Europe: May 1–September 30).
     imagery_season: str = field(
-        default_factory=lambda: os.getenv("IMAGERY_SEASON", "full_year").strip().lower()
+        default_factory=lambda: os.getenv("IMAGERY_SEASON", "leaf_on").strip().lower()
     )
     reuse_full_year_embeddings: bool = field(
         default_factory=lambda: os.getenv("REUSE_FULL_YEAR_EMBEDDINGS", "1") == "1"

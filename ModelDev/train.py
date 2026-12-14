@@ -123,7 +123,9 @@ def parse_args(argv=None):
         help="One or more tile directories. Every tile in all of them is used; each directory is split "
         "train/val separately with --val_frac, then the pieces are pooled.",
     )
-    g.add_argument("--holdout_dir", default="../DataCollection/data/holdout_tiles")
+    g.add_argument(
+        "--holdout_dir", default="../DataCollection/data/holdout_tiles_leaf_on"
+    )
     g.add_argument("--val_frac", type=float, default=0.2)
     g.add_argument(
         "--split_seed",

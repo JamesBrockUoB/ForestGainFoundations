@@ -89,7 +89,7 @@ Export-validation
   --labels-dir DIR   (required)
   --tile-id TILE_ID
   --limit N
-  --out-dir DIR      (default: <HPC_REMOTE>/holdout_tiles)
+  --out-dir DIR      (default: <HPC_REMOTE>/holdout_tiles_leaf_on)
   --train-dir DIR    (repeatable; default: <HPC_REMOTE>/<DRIVE_FOLDER>)
   --buffer-m M
   --skip-overlapping
@@ -770,7 +770,7 @@ def build_parser() -> argparse.ArgumentParser:
     val_p.add_argument(
         "--out-dir",
         default=None,
-        help="Destination for the validation tiles (default: <HPC_REMOTE>/holdout_tiles, i.e. the training --holdout_dir).",
+        help="Destination for the validation tiles (default: <HPC_REMOTE>/holdout_tiles_leaf_on, i.e. the training --holdout_dir).",
     )
     val_p.add_argument(
         "--train-dir",

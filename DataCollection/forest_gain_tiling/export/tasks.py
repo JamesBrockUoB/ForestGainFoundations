@@ -69,8 +69,8 @@ def _val_local_root() -> Path:
 
 
 def _val_dest(out_dir: str | None) -> str:
-    """Where validation tiles go: --out-dir, else <HPC_REMOTE>/holdout_tiles (the training --holdout_dir default)."""
-    p = out_dir or f"{settings.hpc_remote}/holdout_tiles"
+    """Where validation tiles go: --out-dir, else <HPC_REMOTE>/holdout_tiles_leaf_on (the training --holdout_dir default)."""
+    p = out_dir or f"{settings.hpc_remote}/holdout_tiles_{settings.stream_suffix}"
     if settings.hpc_path and p.rstrip("/") == str(settings.hpc_path).rstrip("/"):
         raise RuntimeError(
             "validation out-dir must differ from the training tile destination"
