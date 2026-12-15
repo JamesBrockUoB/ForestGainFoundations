@@ -331,6 +331,7 @@ class MultiTemporalGainDataset(Dataset):
                 f"years must be a non-empty subset of {tuple(YEARS)}, got {years}"
             )
         self.sources = sources
+        self.label_file = os.environ.get("FG_LABEL_FILE", "gain_confidence.tif")
         self.augment = augment
         self.crop_size = crop_size
         self.repeats = repeats
@@ -510,12 +511,18 @@ class MultiTemporalGainDataset(Dataset):
             np.float32
         )
 
-        with rasterio.open(tile_dir / "labels" / "gain_confidence.tif") as src:
-            confidence = src.read(1).astype(np.float32)
-        confidence = np.nan_to_num(confidence, nan=0.0)
+        label_path = tile_dir / "labels" / self.label_file
+        if not label_path.exists():
+            raise FileNotFoundError(f"Missing label raster: {label_path}")
+        with rasterio.open(label_path) as src:
+            label = src.read(1, masked=True).filled(0).astype(np.float32)
+        label = np.nan_to_num(label, nan=0.0)
 
-        gain_mask = (confidence > 0).astype(np.float32)
-        gain_weight = np.clip(confidence / 100.0, 0.0, 1.0).astype(np.float32)
+        gain_mask = (label > 0).astype(np.float32)
+        if self.label_file == "gain_confidence.tif":
+            gain_weight = np.clip(label / 100.0, 0.0, 1.0).astype(np.float32)
+        else:  # manual labels: every gain pixel gets full weight
+            gain_weight = gain_mask.copy()
         if (
             self.min_gain_px > 1
             or self.fill_holes_px > 1

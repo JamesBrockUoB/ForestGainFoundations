@@ -1,5 +1,6 @@
 # predict_masks.py
 import argparse
+import os
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -275,7 +276,12 @@ def main(
     tiles=None,
     diagram_title="Forest Gain Predictions Across Time",
     transparent=True,
+    label_file="gain_manual.tif",
 ):
+    # read by MultiTemporalGainDataset, including the ones built inside eval.py
+    os.environ["FG_LABEL_FILE"] = label_file
+    print(f"label file: {label_file}")
+
     out = Path(out_dir)
     (out / "tifs").mkdir(parents=True, exist_ok=True)
     (out / "plots").mkdir(parents=True, exist_ok=True)
@@ -482,6 +488,12 @@ if __name__ == "__main__":
         help="Use a solid white background instead of transparent for the poster diagram.",
     )
 
+    p.add_argument(
+        "--label_file",
+        default="gain_manual.tif",
+        help="label raster in each tile's labels/ folder to score and plot against",
+    )
+
     a = p.parse_args()
 
     main(
@@ -497,4 +509,5 @@ if __name__ == "__main__":
         tiles=a.tiles,
         diagram_title=a.diagram_title,
         transparent=not a.no_transparent,
+        label_file=a.label_file,
     )
