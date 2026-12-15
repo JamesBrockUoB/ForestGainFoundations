@@ -10,7 +10,6 @@ import rasterio
 from affine import Affine
 from config import settings
 from rasterio.crs import CRS
-from rasterio.io import MemoryFile
 from tiling.grid import crs_transform
 
 
@@ -50,16 +49,10 @@ def read_gt_gain(path: Path, tile: dict[str, Any]) -> np.ndarray:
 def write_gain_manual(
     gain: np.ndarray, tile: dict[str, Any], dest: Path, weak_bytes: bytes
 ) -> None:
-    """labels/gain_manual.tif: float32, 1.0 = gain, 0 = no gain, NaN wherever the exported weak label
-    (labels/gain_confidence.tif) is NaN, so both labels share one validity mask."""
+    """labels/gain_manual.tif: float32, 1.0 = gain, 0 = no gain, exactly as labelled.
+    weak_bytes is unused; it stays so the caller in export/tasks.py needs no change."""
     n = settings.tile_pixels
-    with MemoryFile(weak_bytes) as mf, mf.open() as weak_src:
-        if (weak_src.height, weak_src.width) != (n, n):
-            raise ValueError(
-                f"weak label shape {(weak_src.height, weak_src.width)} != {(n, n)}"
-            )
-        weak_masked = ~np.isfinite(weak_src.read(1))
-    out = np.where(weak_masked, np.nan, gain.astype("float32")).astype("float32")
+    out = gain.astype("float32")
 
     dest = Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
