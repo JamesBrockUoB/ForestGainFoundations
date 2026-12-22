@@ -7,18 +7,18 @@
   "hrl_gain_pct": 1.141357421875,
   "woodland_pct": null,
   "gain_pct": 1.141357421875,
-  "country": "Serbia",
+  "country": "Unknown",
   "period": [
     2017,
     2024
   ],
-  "start": "Deadtrees",
+  "start": "Previously saved",
   "proposal": {
     "source": "deadtrees",
-    "rule": "Delta",
+    "rule": "Threshold",
     "start_max_pct": 20,
-    "end_min_pct": null,
-    "delta_min_pp": 30,
+    "end_min_pct": 50,
+    "delta_min_pp": null,
     "min_px": 5,
     "hole_px": 1
   }

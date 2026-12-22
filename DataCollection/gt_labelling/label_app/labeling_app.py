@@ -68,7 +68,7 @@ S2_COLLECTION = "COPERNICUS/S2_SR_HARMONIZED"
 CLOUD_SCORE_PLUS = "GOOGLE/CLOUD_SCORE_PLUS/V1/S2_HARMONIZED"
 CLOUD_SCORE_PLUS_BAND = "cs_cdf"
 CLOUD_SCORE_THRESH = 0.6
-SCENE_CLOUDY_PCT_MAX = 60
+SCENE_CLOUDY_PCT_MAX = 30
 SNOW_NDSI_THRESH, SNOW_NIR_MIN, SNOW_GREEN_MIN = 0.4, 1100, 1000
 LEAF_ON = ("05-01", "10-01")
 YEAR_A, YEAR_B = 2017, 2024
@@ -94,7 +94,7 @@ PX = 10.0
 SIZE = 256
 CANVAS = 768
 NODATA = -9999.0
-S2_COMPOSITE = "medoid"
+S2_COMPOSITE = "median"
 S2_VMIN, S2_VMAX = (0.0, 3000.0)
 
 PAINT_GREEN = "#00C800"
@@ -1436,12 +1436,6 @@ def _blend(base, rgb, alpha):
     return base * (1 - a) + rgb * a
 
 
-def _tint(mask, colour):
-    out = np.zeros((SIZE, SIZE, 3), dtype=np.float32)
-    out[:] = np.array(colour, dtype=np.float32) / 255.0
-    return out, mask.astype(np.float32)
-
-
 def build_composite_layer(enabled, op):
     canvas = np.zeros((SIZE, SIZE, 3), dtype=np.float32)
     errors, arrays = [], {}
@@ -1464,8 +1458,9 @@ def build_composite_layer(enabled, op):
         if enabled.get(name) and arrays.get(name) is not None:
             raw = np.moveaxis(arrays[name], 0, -1).astype(np.float32)
             valid = np.isfinite(raw).all(axis=-1)
+            lo, hi = np.percentile(raw[valid], [2, 98]) if valid.any() else (s2_lo, s2_hi)
             rgb = np.clip(
-                (np.nan_to_num(raw, nan=s2_lo) - s2_lo) / (s2_hi - s2_lo), 0, 1
+                (np.nan_to_num(raw, nan=lo) - lo) / (hi - lo + 1e-6), 0, 1
             ).astype(np.float32)
             rgb[~valid] = 0.0
             canvas = _blend(canvas, rgb, op[name])
@@ -1490,7 +1485,6 @@ def build_composite_layer(enabled, op):
     return img.resize((CANVAS, CANVAS), Image.NEAREST), errors
 
 
-# NEW: plain S2 RGB for the read-only 2017 pane
 def build_s2_image(layer):
     """Plain S2 RGB of one year at PAINT_RES. Returns (PIL image or None, error or None)."""
     arr, err = get_layer(tile_id, layer, *BOUNDS)
@@ -1498,9 +1492,8 @@ def build_s2_image(layer):
         return None, err
     raw = np.moveaxis(arr, 0, -1).astype(np.float32)
     valid = np.isfinite(raw).all(axis=-1)
-    rgb = np.clip(
-        (np.nan_to_num(raw, nan=S2_VMIN) - S2_VMIN) / (S2_VMAX - S2_VMIN), 0, 1
-    )
+    lo, hi = np.percentile(raw[valid], [2, 98]) if valid.any() else (S2_VMIN, S2_VMAX)
+    rgb = np.clip((np.nan_to_num(raw, nan=lo) - lo) / (hi - lo + 1e-6), 0, 1)
     rgb[~valid] = 0.0
     img = Image.fromarray((rgb * 255).astype(np.uint8))
     return img.resize((PAINT_RES, PAINT_RES), Image.NEAREST), err

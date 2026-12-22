@@ -7,12 +7,12 @@
   "hrl_gain_pct": 1.0986328125,
   "woodland_pct": null,
   "gain_pct": 1.0986328125,
-  "country": "Moldova",
+  "country": "Unknown",
   "period": [
     2017,
     2024
   ],
-  "start": "Deadtrees",
+  "start": "Previously saved",
   "proposal": {
     "source": "deadtrees",
     "rule": "Threshold",
@@ -20,6 +20,6 @@
     "end_min_pct": 50,
     "delta_min_pp": null,
     "min_px": 5,
-    "hole_px": 0
+    "hole_px": 1
   }
 }

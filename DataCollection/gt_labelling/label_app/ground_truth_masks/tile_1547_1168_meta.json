@@ -7,19 +7,19 @@
   "hrl_gain_pct": 1.8798828125,
   "woodland_pct": null,
   "gain_pct": 1.8798828125,
-  "country": "Belgium",
+  "country": "Unknown",
   "period": [
     2017,
     2024
   ],
-  "start": "Deadtrees",
+  "start": "Previously saved",
   "proposal": {
     "source": "deadtrees",
     "rule": "Threshold",
     "start_max_pct": 20,
-    "end_min_pct": 40,
+    "end_min_pct": 50,
     "delta_min_pp": null,
-    "min_px": 3,
+    "min_px": 8,
     "hole_px": 1
   }
 }

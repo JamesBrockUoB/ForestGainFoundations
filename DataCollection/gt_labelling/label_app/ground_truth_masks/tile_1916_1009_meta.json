@@ -7,12 +7,12 @@
   "hrl_gain_pct": 5.718994140625,
   "woodland_pct": null,
   "gain_pct": 5.718994140625,
-  "country": "Hungary",
+  "country": "Unknown",
   "period": [
     2017,
     2024
   ],
-  "start": "Deadtrees",
+  "start": "Previously saved",
   "proposal": {
     "source": "deadtrees",
     "rule": "Threshold",
