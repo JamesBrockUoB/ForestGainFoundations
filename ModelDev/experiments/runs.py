@@ -8,14 +8,14 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .defaults import RADIOMETRIC_AUGMENT
+from .defaults import FOUNDATION_MODELS, RADIOMETRIC_AUGMENT
 
 CONFIRMED_CONFIGS = "experiment_manifests/confirmed_configs.json"
 TUNED_KEYS = ("learning_rate", "weight_decay", "loss_name", "model_opt")
 
 
 def _base(args: argparse.Namespace, model: str, sources: tuple[str, ...]) -> dict:
-    return {
+    row = {
         "model_type": model,
         "sources": list(sources),
         "epochs": args.epochs,
@@ -36,6 +36,13 @@ def _base(args: argparse.Namespace, model: str, sources: tuple[str, ...]) -> dic
         **({"wandb_project": args.wandb_project} if args.wandb_project else {}),
         **({"loss_type": args.loss_type} if args.loss_type else {}),
     }
+    if model in FOUNDATION_MODELS:
+        row.update(
+            model_root=getattr(args, "model_root", None),
+            pretrained_checkpoint=getattr(args, "pretrained_checkpoint", None),
+            foundation_train_mode=getattr(args, "foundation_train_mode", "frozen"),
+        )
+    return row
 
 
 def _opts(**kv) -> list[str]:
@@ -99,8 +106,10 @@ def command(row: dict) -> list[str]:
     cmd = [sys.executable, "train.py"]
     for key, value in row.items():
         flag = "--loss" if key == "loss_name" else "--" + key
-        if value is None or value is False:
+        if value is None:
             continue  # unset option / switch off
+        if value is False:
+            continue
         if value is True:
             cmd.append(flag)  # store_true switch
         elif isinstance(value, (list, tuple)):

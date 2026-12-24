@@ -19,7 +19,7 @@ from . import (
     temporal,
 )
 
-MODELS = ("tsvit", "sits_scd", "unet_convlstm")
+MODELS = ("tsvit", "sits_scd", "unet_convlstm", "timo", "anysat", "prithvi_eo2")
 SOURCES = ("s1", "s2", "alphaearth", "tessera")
 
 
@@ -46,10 +46,17 @@ class Suite:
 def _model_args(p):
     p.add_argument("--model", default="tsvit", choices=MODELS)
     p.add_argument("--sources", nargs="+", default=["s1", "s2"], choices=SOURCES)
+    p.add_argument("--model_root", default=None)
+    p.add_argument("--pretrained_checkpoint", default=None)
+    p.add_argument(
+        "--foundation_train_mode",
+        choices=["frozen", "last_stage", "full"],
+        default="frozen",
+    )
 
 
-def _models_arg(p):
-    p.add_argument("--models", nargs="+", choices=MODELS, help="Models to include.")
+def _models_arg(p, choices=MODELS):
+    p.add_argument("--models", nargs="+", choices=choices, help="Models to include.")
 
 
 def _optim_args(p):
@@ -94,7 +101,7 @@ def _family_suite(name, help_, module, add_args) -> Suite:
 
 
 def _benchmark_args(p):
-    _models_arg(p)
+    _models_arg(p, BENCHMARK_MODELS)
     p.add_argument(
         "--learning-rate", type=float, default=3e-4, help="Preview rows only."
     )
@@ -229,7 +236,7 @@ def _maskclean_args(p):
     )
 
 
-assert set(MODELS) == set(BENCHMARK_MODELS)
+assert set(BENCHMARK_MODELS) <= set(MODELS)
 
 SUITES: dict[str, Suite] = {
     s.name: s

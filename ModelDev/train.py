@@ -14,6 +14,7 @@ from experiments.defaults import RADIOMETRIC_AUGMENT
 from lightning_module import GainDetectionTask
 from losses import LOSS_NAMES, REWEIGHTS, LossConfig, parse_value
 from losses.config import HardnessConfig
+from models import input_preprocessing, input_size_multiple, required_channels
 from pytorch_lightning.callbacks import (
     EarlyStopping,
     LearningRateMonitor,
@@ -59,7 +60,23 @@ def parse_args(argv=None):
 
     g = p.add_argument_group("model")
     g.add_argument(
-        "--model_type", default="tsvit", choices=["sits_scd", "unet_convlstm", "tsvit"]
+        "--model_type",
+        default="tsvit",
+        choices=["sits_scd", "unet_convlstm", "tsvit", "timo", "anysat", "prithvi_eo2"],
+    )
+    g.add_argument(
+        "--model_root",
+        help="Path to the model's official source checkout (TiMo, AnySat, or TerraTorch).",
+    )
+    g.add_argument(
+        "--pretrained_checkpoint",
+        help="Path to the model's downloaded pretrained weights.",
+    )
+    g.add_argument(
+        "--foundation_train_mode",
+        choices=["frozen", "last_stage", "full"],
+        default="frozen",
+        help="Foundation-model training extent: freeze encoder, train final stage, or fine-tune all stages.",
     )
     g.add_argument(
         "--model_opt",
@@ -404,6 +421,27 @@ def train(args):
     sources = tuple(args.sources)
     years = tuple(sorted(args.years)) if args.years else None
     indices = tuple(args.indices) if args.indices else ()
+    model_channels = required_channels(args.model_type)
+    if model_channels:
+        available_channels = tuple(
+            band for source in sources for band in SOURCES[source][1]
+        ) + tuple(f"idx_{name}" for name in indices)
+        missing_channels = [b for b in model_channels if b not in available_channels]
+        if missing_channels:
+            raise SystemExit(
+                f"{args.model_type} requires channels {missing_channels}; "
+                f"the selected dataset sources provide {available_channels}."
+            )
+        size_multiple = input_size_multiple(args.model_type)
+        if args.crop_size and args.crop_size % size_multiple:
+            raise SystemExit(
+                f"--crop_size for {args.model_type} must be divisible by {size_multiple}."
+            )
+        if not args.model_root or not args.pretrained_checkpoint:
+            raise SystemExit(
+                f"{args.model_type} requires --model_root and --pretrained_checkpoint; see "
+                "ModelDev/foundation_models/README.md."
+            )
 
     train_dirs, val_dirs = split_tiles(
         args.data_dir, val_frac=args.val_frac, seed=args.split_seed
@@ -478,6 +516,7 @@ def train(args):
         conf_harden=args.conf_harden,
         years=years,
         indices=indices,
+        input_preprocessing=input_preprocessing(args.model_type),
     )
     val_cleaning = (
         dict(
@@ -495,6 +534,7 @@ def train(args):
         crop_size=None,
         years=years,
         indices=indices,
+        input_preprocessing=input_preprocessing(args.model_type),
         **val_cleaning,
     )
 
@@ -525,6 +565,10 @@ def train(args):
         loss=loss_cfg.to_dict(),
         years=years,
         sources=sources,
+        channel_names=train_ds.band_names,
+        model_root=args.model_root,
+        pretrained_checkpoint=args.pretrained_checkpoint,
+        foundation_train_mode=args.foundation_train_mode,
         **model_opts,
     )
 

@@ -72,6 +72,19 @@ All suites accept the training options `--epochs`, `--patience`, `--batch-size`,
 `--split-seed`, `--seed`/`--seeds`, `--loss-type hard|soft`, `--pos-weight W|auto` (BCE positive weight; the hardness suite and the `bce` grid of the losses suite use their own values) and `--eval-holdout`, and the tracking options `--group`,
 `--wandb-project`, `--output-dir`. Keep `--split-seed` fixed so seeds are the only variation within a configuration.
 
+## Pretrained model adapters
+
+The existing `benchmark` Optuna search remains limited to the three from-scratch architectures. Pretrained models use
+the same gain dataset, Lightning task, loss, validation metrics, and checkpoint evaluation, but their inputs and
+encoder setup are model-specific.
+
+TiMo, AnySat, and Prithvi-EO-2 are available as foundation-model adapters. Follow
+`foundation_models/README.md` to prepare their upstream checkouts and pretrained checkpoints. Each adapter declares
+the channels it requires and selects them by name from the full dataset stack. AnySat can additionally consume S1
+when it is present; Prithvi-EO-2 and TiMo use S2. `--foundation_train_mode` chooses `frozen`, `last_stage`, or `full`
+encoder training. Foundation adapters are available to non-Optuna suites, but are intentionally excluded from the
+architecture-search benchmark.
+
 ### benchmark
 
 Optuna TPE (multivariate, constant liar) per architecture on S1 + S2 with the `bce_focal_tversky` loss. The objective
