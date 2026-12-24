@@ -61,6 +61,8 @@ class GainDetectionTask(pl.LightningModule):
             in_channels=in_channels,
             img_size=img_size,
             channel_names=channel_names,
+            years=self.years,
+            timesteps=len(self.years),
             model_root=model_root,
             pretrained_checkpoint=pretrained_checkpoint,
             foundation_train_mode=foundation_train_mode,

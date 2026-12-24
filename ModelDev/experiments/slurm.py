@@ -23,7 +23,10 @@ EMBEDDING_SOURCES = {"alphaearth", "tessera"}
 LARGE_MODELS = {
     "sits_scd",
     "unet_convlstm",
-}  # need 96G even without embeddings; tsvit is fine at 32G
+    "timo",
+    "anysat",
+    "prithvi_eo2",
+}  # foundation backbones and recurrent models need more host memory; tsvit is fine at 32G
 
 
 def default_mem(models, embedding: bool, base: str = "32G") -> str:

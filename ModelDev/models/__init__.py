@@ -2,9 +2,15 @@ import torch.nn as nn
 from .sits_scd import SitsSCD
 from .tsvit import TSViT
 from .timo import TiMoGainModel
+from .anysat import AnySatGainModel
+from .prithvi_eo2 import PrithviEO2GainModel
 from .unet_convlstm import UNetConvLSMT
 
-FOUNDATION_MODELS = {"timo": TiMoGainModel}
+FOUNDATION_MODELS = {
+    "timo": TiMoGainModel,
+    "anysat": AnySatGainModel,
+    "prithvi_eo2": PrithviEO2GainModel,
+}
 
 
 def input_preprocessing(model_type: str) -> str:
@@ -19,11 +25,19 @@ def required_channels(model_type: str) -> tuple[str, ...] | None:
     return model.required_channels if model else None
 
 
+def input_size_multiple(model_type: str) -> int:
+    """Spatial input multiple required by a model adapter."""
+    model = FOUNDATION_MODELS.get(model_type.lower())
+    return model.input_size_multiple if model else 1
+
+
 def build_model(
     model_type: str,
     in_channels: int,
     img_size: int,
     channel_names: tuple[str, ...] | None = None,
+    years: tuple[int, ...] | None = None,
+    timesteps: int | None = None,
     model_root: str | None = None,
     pretrained_checkpoint: str | None = None,
     foundation_train_mode: str = "frozen",
@@ -63,6 +77,13 @@ def build_model(
             convs_per_block=kwargs.get("convs_per_block", 2),
         )
     elif model_type == "timo":
+        legacy_model_root = kwargs.pop("timo_root", None)
+        model_root = model_root or legacy_model_root
+        legacy_freeze = kwargs.pop("freeze_encoder", None)
+        if legacy_freeze is not None:
+            foundation_train_mode = "frozen" if legacy_freeze else "full"
+        if channel_names is None and in_channels == len(TiMoGainModel.required_channels):
+            channel_names = TiMoGainModel.required_channels
         return TiMoGainModel(
             in_channels=in_channels,
             img_size=img_size,
@@ -71,9 +92,30 @@ def build_model(
             pretrained_checkpoint=pretrained_checkpoint,
             foundation_train_mode=foundation_train_mode,
         )
+    elif model_type == "anysat":
+        return AnySatGainModel(
+            in_channels=in_channels,
+            channel_names=channel_names or (),
+            model_root=model_root,
+            pretrained_checkpoint=pretrained_checkpoint,
+            foundation_train_mode=foundation_train_mode,
+            years=years,
+            patch_size_m=kwargs.get("patch_size_m", 80),
+        )
+    elif model_type == "prithvi_eo2":
+        return PrithviEO2GainModel(
+            in_channels=in_channels,
+            channel_names=channel_names or (),
+            timesteps=timesteps or 1,
+            model_root=model_root,
+            pretrained_checkpoint=pretrained_checkpoint,
+            foundation_train_mode=foundation_train_mode,
+        )
     else:
         raise ValueError(
-            f"Unknown model_type: '{model_type}'. Supported options: ['tsvit', 'unet_convlstm', 'sits_scd', 'timo']"
+            "Unknown model_type: "
+            f"'{model_type}'. Supported options: "
+            "['tsvit', 'unet_convlstm', 'sits_scd', 'timo', 'anysat', 'prithvi_eo2']"
         )
 
 
@@ -82,7 +124,10 @@ __all__ = [
     "UNetConvLSMT",
     "SitsSCD",
     "TiMoGainModel",
+    "AnySatGainModel",
+    "PrithviEO2GainModel",
     "build_model",
     "input_preprocessing",
     "required_channels",
+    "input_size_multiple",
 ]

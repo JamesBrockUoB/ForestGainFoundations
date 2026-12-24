@@ -26,7 +26,9 @@ def add_args(p: argparse.ArgumentParser) -> None:
         "or by checkpoint directory name (data-source style runs)"
     )
     by_name.add_argument(
-        "--model", default=None, choices=("tsvit", "sits_scd", "unet_convlstm")
+        "--model",
+        default=None,
+        choices=("tsvit", "sits_scd", "unet_convlstm", "timo", "anysat", "prithvi_eo2"),
     )
     by_name.add_argument("--loss", default="bce_focal_tversky")
     by_name.add_argument(

@@ -21,8 +21,12 @@ SOURCE_SETS = (
 )
 
 BENCHMARK_MODELS = ("tsvit", "sits_scd", "unet_convlstm")
-FOUNDATION_MODELS = ("timo",)
-FOUNDATION_REQUIRED_SOURCES = {"timo": ("s2",)}
+FOUNDATION_MODELS = ("timo", "anysat", "prithvi_eo2")
+FOUNDATION_REQUIRED_SOURCES = {
+    "timo": ("s2",),
+    "anysat": ("s2",),
+    "prithvi_eo2": ("s2",),
+}
 BENCHMARK_LOSS = "bce_focal_tversky"  # must exist in losses.LOSS_NAMES
 
 # Default radiometric training augmentation, also used by train.py and datasets.py.

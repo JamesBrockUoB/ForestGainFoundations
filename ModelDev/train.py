@@ -14,7 +14,7 @@ from experiments.defaults import RADIOMETRIC_AUGMENT
 from lightning_module import GainDetectionTask
 from losses import LOSS_NAMES, REWEIGHTS, LossConfig, parse_value
 from losses.config import HardnessConfig
-from models import input_preprocessing, required_channels
+from models import input_preprocessing, input_size_multiple, required_channels
 from pytorch_lightning.callbacks import (
     EarlyStopping,
     LearningRateMonitor,
@@ -62,15 +62,15 @@ def parse_args(argv=None):
     g.add_argument(
         "--model_type",
         default="tsvit",
-        choices=["sits_scd", "unet_convlstm", "tsvit", "timo"],
+        choices=["sits_scd", "unet_convlstm", "tsvit", "timo", "anysat", "prithvi_eo2"],
     )
     g.add_argument(
         "--model_root",
-        help="Path to the model's official source checkout when required.",
+        help="Path to the model's official source checkout (TiMo, AnySat, or TerraTorch).",
     )
     g.add_argument(
         "--pretrained_checkpoint",
-        help="Path to downloaded pretrained weights (required for --model_type timo).",
+        help="Path to the model's downloaded pretrained weights.",
     )
     g.add_argument(
         "--foundation_train_mode",
@@ -432,8 +432,11 @@ def train(args):
                 f"{args.model_type} requires channels {missing_channels}; "
                 f"the selected dataset sources provide {available_channels}."
             )
-        if args.crop_size and args.crop_size % 32:
-            raise SystemExit(f"--crop_size for {args.model_type} must be divisible by 32.")
+        size_multiple = input_size_multiple(args.model_type)
+        if args.crop_size and args.crop_size % size_multiple:
+            raise SystemExit(
+                f"--crop_size for {args.model_type} must be divisible by {size_multiple}."
+            )
         if not args.model_root or not args.pretrained_checkpoint:
             raise SystemExit(
                 f"{args.model_type} requires --model_root and --pretrained_checkpoint; see "

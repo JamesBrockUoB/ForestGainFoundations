@@ -19,7 +19,7 @@ from . import (
     temporal,
 )
 
-MODELS = ("tsvit", "sits_scd", "unet_convlstm", "timo")
+MODELS = ("tsvit", "sits_scd", "unet_convlstm", "timo", "anysat", "prithvi_eo2")
 SOURCES = ("s1", "s2", "alphaearth", "tessera")
 
 

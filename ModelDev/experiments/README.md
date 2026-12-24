@@ -78,12 +78,12 @@ The existing `benchmark` Optuna search remains limited to the three from-scratch
 the same gain dataset, Lightning task, loss, validation metrics, and checkpoint evaluation, but their inputs and
 encoder setup are model-specific.
 
-TiMo is the first adapter. Follow `foundation_models/README.md` to prepare its official source checkout and pretrained
-checkpoint. For a one-configuration run, pass `--model timo --sources s1 s2 --model_root PATH
---pretrained_checkpoint PATH`. The dataset still provides its complete selected channel stack; the adapter declares and
-selects the ten S2 bands it consumes. `--foundation_train_mode` chooses `frozen`, `last_stage`, or `full` encoder
-training. TiMo is available to the non-Optuna suites, but is intentionally excluded from the architecture-search
-benchmark.
+TiMo, AnySat, and Prithvi-EO-2 are available as foundation-model adapters. Follow
+`foundation_models/README.md` to prepare their upstream checkouts and pretrained checkpoints. Each adapter declares
+the channels it requires and selects them by name from the full dataset stack. AnySat can additionally consume S1
+when it is present; Prithvi-EO-2 and TiMo use S2. `--foundation_train_mode` chooses `frozen`, `last_stage`, or `full`
+encoder training. Foundation adapters are available to non-Optuna suites, but are intentionally excluded from the
+architecture-search benchmark.
 
 ### benchmark
 

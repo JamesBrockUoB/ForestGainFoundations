@@ -23,6 +23,7 @@ class TiMoGainModel(nn.Module):
 
     required_channels = TIMO_BANDS
     input_preprocessing = "physical"
+    input_size_multiple = 32
 
     def __init__(
         self,
