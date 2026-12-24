@@ -74,7 +74,7 @@ class TiMoGainModel(nn.Module):
         self.encoder = timo_module.TiMo_base(
             drop_path_rate=0.2,
             img_size=img_size,
-            in_chans=in_channels,
+            in_chans=len(TIMO_BANDS),
             num_classes=1000,
         )
         self._load_pretrained(checkpoint_path)
