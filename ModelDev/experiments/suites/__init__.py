@@ -46,12 +46,12 @@ class Suite:
 def _model_args(p):
     p.add_argument("--model", default="tsvit", choices=MODELS)
     p.add_argument("--sources", nargs="+", default=["s1", "s2"], choices=SOURCES)
-    p.add_argument("--timo_root", default=None)
+    p.add_argument("--model_root", default=None)
     p.add_argument("--pretrained_checkpoint", default=None)
     p.add_argument(
-        "--freeze_encoder",
-        action=argparse.BooleanOptionalAction,
-        default=True,
+        "--foundation_train_mode",
+        choices=["frozen", "last_stage", "full"],
+        default="frozen",
     )
 
 

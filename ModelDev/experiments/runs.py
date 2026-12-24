@@ -8,7 +8,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .defaults import RADIOMETRIC_AUGMENT
+from .defaults import FOUNDATION_MODELS, RADIOMETRIC_AUGMENT
 
 CONFIRMED_CONFIGS = "experiment_manifests/confirmed_configs.json"
 TUNED_KEYS = ("learning_rate", "weight_decay", "loss_name", "model_opt")
@@ -36,11 +36,11 @@ def _base(args: argparse.Namespace, model: str, sources: tuple[str, ...]) -> dic
         **({"wandb_project": args.wandb_project} if args.wandb_project else {}),
         **({"loss_type": args.loss_type} if args.loss_type else {}),
     }
-    if model == "timo":
+    if model in FOUNDATION_MODELS:
         row.update(
-            timo_root=getattr(args, "timo_root", None),
+            model_root=getattr(args, "model_root", None),
             pretrained_checkpoint=getattr(args, "pretrained_checkpoint", None),
-            freeze_encoder=getattr(args, "freeze_encoder", True),
+            foundation_train_mode=getattr(args, "foundation_train_mode", "frozen"),
         )
     return row
 
@@ -109,8 +109,6 @@ def command(row: dict) -> list[str]:
         if value is None:
             continue  # unset option / switch off
         if value is False:
-            if key == "freeze_encoder":
-                cmd.append("--no-freeze_encoder")
             continue
         if value is True:
             cmd.append(flag)  # store_true switch

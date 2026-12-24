@@ -1,22 +1,32 @@
 import torch.nn as nn
-
 from .sits_scd import SitsSCD
 from .tsvit import TSViT
 from .timo import TiMoGainModel
 from .unet_convlstm import UNetConvLSMT
 
-MODEL_INPUT_PREPROCESSING = {"timo": "timo_s2"}
+FOUNDATION_MODELS = {"timo": TiMoGainModel}
 
 
 def input_preprocessing(model_type: str) -> str:
     """Return the dataset-side normalization required by a model adapter."""
-    return MODEL_INPUT_PREPROCESSING.get(model_type.lower(), "project")
+    model = FOUNDATION_MODELS.get(model_type.lower())
+    return model.input_preprocessing if model else "project"
+
+
+def required_channels(model_type: str) -> tuple[str, ...] | None:
+    """Canonical dataset channel names required by a pretrained model, in encoder order."""
+    model = FOUNDATION_MODELS.get(model_type.lower())
+    return model.required_channels if model else None
 
 
 def build_model(
     model_type: str,
     in_channels: int,
     img_size: int,
+    channel_names: tuple[str, ...] | None = None,
+    model_root: str | None = None,
+    pretrained_checkpoint: str | None = None,
+    foundation_train_mode: str = "frozen",
     **kwargs,
 ) -> nn.Module:
     """Factory function to instantiate change detection models by string name."""
@@ -56,9 +66,10 @@ def build_model(
         return TiMoGainModel(
             in_channels=in_channels,
             img_size=img_size,
-            timo_root=kwargs.get("timo_root"),
-            pretrained_checkpoint=kwargs.get("pretrained_checkpoint"),
-            freeze_encoder=kwargs.get("freeze_encoder", True),
+            channel_names=channel_names or (),
+            model_root=model_root,
+            pretrained_checkpoint=pretrained_checkpoint,
+            foundation_train_mode=foundation_train_mode,
         )
     else:
         raise ValueError(
@@ -73,4 +84,5 @@ __all__ = [
     "TiMoGainModel",
     "build_model",
     "input_preprocessing",
+    "required_channels",
 ]

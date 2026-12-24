@@ -14,7 +14,7 @@ from experiments.defaults import RADIOMETRIC_AUGMENT
 from lightning_module import GainDetectionTask
 from losses import LOSS_NAMES, REWEIGHTS, LossConfig, parse_value
 from losses.config import HardnessConfig
-from models import input_preprocessing
+from models import input_preprocessing, required_channels
 from pytorch_lightning.callbacks import (
     EarlyStopping,
     LearningRateMonitor,
@@ -64,16 +64,19 @@ def parse_args(argv=None):
         default="tsvit",
         choices=["sits_scd", "unet_convlstm", "tsvit", "timo"],
     )
-    g.add_argument("--timo_root", help="Path to the official TiMo repository checkout.")
+    g.add_argument(
+        "--model_root",
+        help="Path to the model's official source checkout when required.",
+    )
     g.add_argument(
         "--pretrained_checkpoint",
         help="Path to downloaded pretrained weights (required for --model_type timo).",
     )
     g.add_argument(
-        "--freeze_encoder",
-        action=argparse.BooleanOptionalAction,
-        default=True,
-        help="TiMo: freeze the pretrained encoder and train only the dense decoder/head.",
+        "--foundation_train_mode",
+        choices=["frozen", "last_stage", "full"],
+        default="frozen",
+        help="Foundation-model training extent: freeze encoder, train final stage, or fine-tune all stages.",
     )
     g.add_argument(
         "--model_opt",
@@ -418,14 +421,22 @@ def train(args):
     sources = tuple(args.sources)
     years = tuple(sorted(args.years)) if args.years else None
     indices = tuple(args.indices) if args.indices else ()
-    if args.model_type == "timo":
-        if sources != ("s2",) or indices:
-            raise SystemExit("TiMo requires --sources s2 and does not accept derived --indices.")
-        if args.crop_size and args.crop_size % 32:
-            raise SystemExit("--crop_size for TiMo must be divisible by 32.")
-        if not args.timo_root or not args.pretrained_checkpoint:
+    model_channels = required_channels(args.model_type)
+    if model_channels:
+        available_channels = tuple(
+            band for source in sources for band in SOURCES[source][1]
+        ) + tuple(f"idx_{name}" for name in indices)
+        missing_channels = [b for b in model_channels if b not in available_channels]
+        if missing_channels:
             raise SystemExit(
-                "TiMo requires --timo_root and --pretrained_checkpoint; see "
+                f"{args.model_type} requires channels {missing_channels}; "
+                f"the selected dataset sources provide {available_channels}."
+            )
+        if args.crop_size and args.crop_size % 32:
+            raise SystemExit(f"--crop_size for {args.model_type} must be divisible by 32.")
+        if not args.model_root or not args.pretrained_checkpoint:
+            raise SystemExit(
+                f"{args.model_type} requires --model_root and --pretrained_checkpoint; see "
                 "ModelDev/foundation_models/README.md."
             )
 
@@ -551,9 +562,10 @@ def train(args):
         loss=loss_cfg.to_dict(),
         years=years,
         sources=sources,
-        timo_root=args.timo_root,
+        channel_names=train_ds.band_names,
+        model_root=args.model_root,
         pretrained_checkpoint=args.pretrained_checkpoint,
-        freeze_encoder=args.freeze_encoder,
+        foundation_train_mode=args.foundation_train_mode,
         **model_opts,
     )
 

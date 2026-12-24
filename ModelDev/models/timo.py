@@ -15,36 +15,47 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from config import S2_BANDS
-
 TIMO_BANDS = ("B2", "B3", "B4", "B5", "B6", "B7", "B8", "B8A", "B11", "B12")
 
 
 class TiMoGainModel(nn.Module):
     """Pretrained TiMo encoder with the upstream UPerNet-style dense decoder."""
 
+    required_channels = TIMO_BANDS
+    input_preprocessing = "physical"
+
     def __init__(
         self,
         in_channels: int,
         img_size: int,
-        timo_root: str | Path | None,
+        channel_names: tuple[str, ...],
+        model_root: str | Path | None,
         pretrained_checkpoint: str | Path | None,
-        freeze_encoder: bool = True,
+        foundation_train_mode: str = "frozen",
     ):
         super().__init__()
-        if tuple(S2_BANDS) != ("B2", "B3", "B4", "B8", "B5", "B6", "B7", "B8A", "B11", "B12"):
-            raise ValueError("TiMo channel mapping must be updated for the configured S2_BANDS.")
-        if in_channels != len(S2_BANDS):
-            raise ValueError(f"TiMo expects the 10 configured S2 bands, got {in_channels} channels.")
+        if in_channels != len(channel_names):
+            raise ValueError(
+                f"TiMo received {in_channels} channels but {len(channel_names)} channel names."
+            )
+        missing = [band for band in TIMO_BANDS if band not in channel_names]
+        if missing:
+            raise ValueError(
+                f"TiMo requires channels {missing}; available dataset channels are {channel_names}."
+            )
+        if foundation_train_mode not in ("frozen", "last_stage", "full"):
+            raise ValueError(
+                "foundation_train_mode must be one of: frozen, last_stage, full."
+            )
         if img_size % 32:
             raise ValueError(f"TiMo image size must be divisible by 32, got {img_size}.")
-        if timo_root is None:
-            raise ValueError("TiMo requires --timo_root pointing to the official TiMo checkout.")
+        if model_root is None:
+            raise ValueError("TiMo requires --model_root pointing to the official TiMo checkout.")
         if pretrained_checkpoint is None:
             raise ValueError("TiMo requires --pretrained_checkpoint with the downloaded pretrained weights.")
 
-        timo_root = Path(timo_root).expanduser().resolve()
-        segmentation_dir = timo_root / "segmentation"
+        model_root = Path(model_root).expanduser().resolve()
+        segmentation_dir = model_root / "segmentation"
         checkpoint_path = Path(pretrained_checkpoint).expanduser().resolve()
         if not (segmentation_dir / "TiMo.py").is_file():
             raise FileNotFoundError(f"TiMo source not found under {segmentation_dir}")
@@ -81,13 +92,38 @@ class TiMoGainModel(nn.Module):
         )
         segmentation_module.initialize_decoder(self.decoder)
         segmentation_module.initialize_head(self.segmentation_head)
-        self.encoder.requires_grad_(not freeze_encoder)
-        self.freeze_encoder = freeze_encoder
+        self.foundation_train_mode = foundation_train_mode
+        self._configure_encoder_training()
         self.register_buffer(
             "timo_channel_indices",
-            torch.tensor([S2_BANDS.index(band) for band in TIMO_BANDS]),
+            torch.tensor([channel_names.index(band) for band in TIMO_BANDS]),
             persistent=False,
         )
+
+    def _configure_encoder_training(self) -> None:
+        self.encoder.requires_grad_(self.foundation_train_mode == "full")
+        if self.foundation_train_mode == "last_stage":
+            for name in ("patch_embed4", "block4", "norm4"):
+                getattr(self.encoder, name).requires_grad_(True)
+
+    def train(self, mode: bool = True):
+        super().train(mode)
+        if self.foundation_train_mode == "frozen":
+            self.encoder.eval()
+        elif self.foundation_train_mode == "last_stage":
+            for name in (
+                "patch_embed1",
+                "block1",
+                "norm1",
+                "patch_embed2",
+                "block2",
+                "norm2",
+                "patch_embed3",
+                "block3",
+                "norm3",
+            ):
+                getattr(self.encoder, name).eval()
+        return self
 
     def _load_pretrained(self, checkpoint_path: Path) -> None:
         checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=False)

@@ -78,11 +78,12 @@ The existing `benchmark` Optuna search remains limited to the three from-scratch
 the same gain dataset, Lightning task, loss, validation metrics, and checkpoint evaluation, but their inputs and
 encoder setup are model-specific.
 
-TiMo is the first adapter and is S2-only. Follow `foundation_models/README.md` to prepare its official source checkout
-and pretrained checkpoint. For a one-configuration run, pass `--model timo --sources s2 --timo_root PATH
---pretrained_checkpoint PATH`; `data-sources --model timo` is restricted to that S2 input. The encoder is frozen by
-default; `train.py --no-freeze_encoder` enables full encoder fine-tuning. TiMo is available to the non-Optuna suites,
-but is intentionally excluded from the architecture-search benchmark.
+TiMo is the first adapter. Follow `foundation_models/README.md` to prepare its official source checkout and pretrained
+checkpoint. For a one-configuration run, pass `--model timo --sources s1 s2 --model_root PATH
+--pretrained_checkpoint PATH`. The dataset still provides its complete selected channel stack; the adapter declares and
+selects the ten S2 bands it consumes. `--foundation_train_mode` chooses `frozen`, `last_stage`, or `full` encoder
+training. TiMo is available to the non-Optuna suites, but is intentionally excluded from the architecture-search
+benchmark.
 
 ### benchmark
 

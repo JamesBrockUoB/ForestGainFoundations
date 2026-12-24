@@ -1,9 +1,11 @@
 # Pretrained model adapters
 
-Foundation-model adapters accept the existing `(B, T, C, H, W)` dataset batches
-and return full-resolution binary gain logits. They do not change the gain-label,
-split, loss, or metric pipeline. Each adapter is responsible for preserving the
-upstream model's channel order and input preprocessing.
+Foundation-model adapters use the same `(B, T, C, H, W)` interface and output
+full-resolution binary gain logits as the benchmark architectures. The dataset
+provides the complete channel stack selected with `--sources`; each adapter
+declares the canonical channels it consumes and selects those channels in the
+order expected by its pretrained encoder. Adapters do not change the gain-label,
+split, loss, or metric pipeline.
 
 ## TiMo (initial S2 adapter)
 
@@ -22,18 +24,19 @@ git -C /path/to/TiMo checkout 7f2d81f6f821d9460f30c89792d0cd85f8f3129f
 ```
 
 Run training from `ModelDev` and point to both the source checkout and the
-downloaded checkpoint:
+downloaded checkpoint. The full dataset channel stack can include S1 alongside
+S2; TiMo selects its required optical bands from it:
 
 ```bash
 python train.py \
   --model_type timo \
-  --sources s2 \
-  --timo_root /path/to/TiMo \
+  --sources s1 s2 \
+  --model_root /path/to/TiMo \
   --pretrained_checkpoint /path/to/TiMo/checkpoint.pth \
-  --freeze_encoder
+  --foundation_train_mode frozen
 ```
 
-The adapter expects the configured ten S2 bands. The repository stores them as
+The adapter declares the ten S2 bands it consumes. The repository stores them as
 `B2, B3, B4, B8, B5, B6, B7, B8A, B11, B12`; the adapter reorders them to TiMo's
 pretraining order, `B2, B3, B4, B5, B6, B7, B8, B8A, B11, B12`. It supplies
 reflectance in 0-1 units (the project's S2 DN-to-reflectance conversion), not
@@ -48,8 +51,13 @@ that supports that checkout in the active ForestGain environment. TiMo's
 attention helper uses the current CUDA device directly, so use a CUDA training
 process (single device or a setup that sets the active device correctly).
 
-For a fine-tuning run, use `--no-freeze_encoder`; the same optimizer learning
-rate is then used for the encoder and decoder. Record the upstream checkout
+`--foundation_train_mode` supports:
+
+- `frozen`: keep the pretrained encoder frozen and train the segmentation decoder/head.
+- `last_stage`: train the encoder's final stage as well as the decoder/head.
+- `full`: fine-tune the entire encoder.
+
+The current optimizer uses one learning rate for trainable parameters. Record the upstream checkout
 revision and checkpoint SHA-256 with benchmark results:
 
 ```bash
