@@ -14,6 +14,7 @@ from experiments.defaults import RADIOMETRIC_AUGMENT
 from lightning_module import GainDetectionTask
 from losses import LOSS_NAMES, REWEIGHTS, LossConfig, parse_value
 from losses.config import HardnessConfig
+from models import input_preprocessing
 from pytorch_lightning.callbacks import (
     EarlyStopping,
     LearningRateMonitor,
@@ -59,7 +60,20 @@ def parse_args(argv=None):
 
     g = p.add_argument_group("model")
     g.add_argument(
-        "--model_type", default="tsvit", choices=["sits_scd", "unet_convlstm", "tsvit"]
+        "--model_type",
+        default="tsvit",
+        choices=["sits_scd", "unet_convlstm", "tsvit", "timo"],
+    )
+    g.add_argument("--timo_root", help="Path to the official TiMo repository checkout.")
+    g.add_argument(
+        "--pretrained_checkpoint",
+        help="Path to downloaded pretrained weights (required for --model_type timo).",
+    )
+    g.add_argument(
+        "--freeze_encoder",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="TiMo: freeze the pretrained encoder and train only the dense decoder/head.",
     )
     g.add_argument(
         "--model_opt",
@@ -404,6 +418,16 @@ def train(args):
     sources = tuple(args.sources)
     years = tuple(sorted(args.years)) if args.years else None
     indices = tuple(args.indices) if args.indices else ()
+    if args.model_type == "timo":
+        if sources != ("s2",) or indices:
+            raise SystemExit("TiMo requires --sources s2 and does not accept derived --indices.")
+        if args.crop_size and args.crop_size % 32:
+            raise SystemExit("--crop_size for TiMo must be divisible by 32.")
+        if not args.timo_root or not args.pretrained_checkpoint:
+            raise SystemExit(
+                "TiMo requires --timo_root and --pretrained_checkpoint; see "
+                "ModelDev/foundation_models/README.md."
+            )
 
     train_dirs, val_dirs = split_tiles(
         args.data_dir, val_frac=args.val_frac, seed=args.split_seed
@@ -478,6 +502,7 @@ def train(args):
         conf_harden=args.conf_harden,
         years=years,
         indices=indices,
+        input_preprocessing=input_preprocessing(args.model_type),
     )
     val_cleaning = (
         dict(
@@ -495,6 +520,7 @@ def train(args):
         crop_size=None,
         years=years,
         indices=indices,
+        input_preprocessing=input_preprocessing(args.model_type),
         **val_cleaning,
     )
 
@@ -525,6 +551,9 @@ def train(args):
         loss=loss_cfg.to_dict(),
         years=years,
         sources=sources,
+        timo_root=args.timo_root,
+        pretrained_checkpoint=args.pretrained_checkpoint,
+        freeze_encoder=args.freeze_encoder,
         **model_opts,
     )
 

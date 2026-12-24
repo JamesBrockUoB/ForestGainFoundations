@@ -289,6 +289,7 @@ class MultiTemporalGainDataset(Dataset):
         contrast_sigma: float = RADIOMETRIC_AUGMENT["contrast_sigma"],
         s2_noise_sigma: float = RADIOMETRIC_AUGMENT["s2_noise_sigma"],
         s1_noise_db: float = RADIOMETRIC_AUGMENT["s1_noise_db"],
+        input_preprocessing: str = "project",
     ):
         """
         indices: derived spectral indices appended as extra channels ("idx_<name>"), see INDEX_NAMES. Computed after
@@ -322,6 +323,10 @@ class MultiTemporalGainDataset(Dataset):
         invalid_sources = set(sources) - SOURCES.keys()
         if invalid_sources:
             raise ValueError(f"Unknown sources: {invalid_sources}")
+        if input_preprocessing not in ("project", "timo_s2"):
+            raise ValueError(f"Unknown input preprocessing: {input_preprocessing!r}")
+        if input_preprocessing == "timo_s2" and (sources != ("s2",) or indices):
+            raise ValueError("TiMo preprocessing requires sources=('s2',) and no derived indices.")
 
         self.tile_dirs = sorted(tile_dirs)
         self.years = tuple(YEARS if years is None else sorted(years))
@@ -331,6 +336,7 @@ class MultiTemporalGainDataset(Dataset):
                 f"years must be a non-empty subset of {tuple(YEARS)}, got {years}"
             )
         self.sources = sources
+        self.input_preprocessing = input_preprocessing
         self.label_file = os.environ.get("FG_LABEL_FILE", "gain_confidence.tif")
         self.augment = augment
         self.crop_size = crop_size
@@ -554,7 +560,14 @@ class MultiTemporalGainDataset(Dataset):
                 [pixels, compute_indices(pixels, self._index_plan, self.indices)],
                 axis=1,
             )
-        pixels = normalize(pixels, self.band_names)
+        if self.input_preprocessing == "timo_s2":
+            # TiMo's official S2 segmentation path consumes reflectance in
+            # 0-1 units; project percentile normalization would alter it.
+            pixels = np.nan_to_num(pixels, nan=0.0, posinf=0.0, neginf=0.0).astype(
+                np.float32, copy=False
+            )
+        else:
+            pixels = normalize(pixels, self.band_names)
 
         return {
             "pixels": torch.from_numpy(np.ascontiguousarray(pixels)).float(),

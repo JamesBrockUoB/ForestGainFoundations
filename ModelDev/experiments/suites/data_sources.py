@@ -59,7 +59,12 @@ def build(args) -> list[dict]:
             f"{args.learning_rate} and weight decay {args.weight_decay}.",
             file=sys.stderr,
         )
-    sets = top_source_sets(args) if args.top_sources_from else list(SOURCE_SETS)
+    if args.model == "timo":
+        sets = top_source_sets(args) if args.top_sources_from else [("s2",)]
+        if any(tuple(source_set) != ("s2",) for source_set in sets):
+            raise SystemExit("TiMo supports only the S2 source combination.")
+    else:
+        sets = top_source_sets(args) if args.top_sources_from else list(SOURCE_SETS)
     if args.source_index is not None:
         if not 0 <= args.source_index < len(sets):
             raise SystemExit(f"--source-index must be 0-{len(sets) - 1}")

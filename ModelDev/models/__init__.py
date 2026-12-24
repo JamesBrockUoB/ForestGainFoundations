@@ -2,7 +2,15 @@ import torch.nn as nn
 
 from .sits_scd import SitsSCD
 from .tsvit import TSViT
+from .timo import TiMoGainModel
 from .unet_convlstm import UNetConvLSMT
+
+MODEL_INPUT_PREPROCESSING = {"timo": "timo_s2"}
+
+
+def input_preprocessing(model_type: str) -> str:
+    """Return the dataset-side normalization required by a model adapter."""
+    return MODEL_INPUT_PREPROCESSING.get(model_type.lower(), "project")
 
 
 def build_model(
@@ -44,10 +52,25 @@ def build_model(
             dropout=kwargs.get("dropout", 0.0),
             convs_per_block=kwargs.get("convs_per_block", 2),
         )
+    elif model_type == "timo":
+        return TiMoGainModel(
+            in_channels=in_channels,
+            img_size=img_size,
+            timo_root=kwargs.get("timo_root"),
+            pretrained_checkpoint=kwargs.get("pretrained_checkpoint"),
+            freeze_encoder=kwargs.get("freeze_encoder", True),
+        )
     else:
         raise ValueError(
-            f"Unknown model_type: '{model_type}'. Supported options: ['tsvit', 'unet_convlstm', 'sits_scd']"
+            f"Unknown model_type: '{model_type}'. Supported options: ['tsvit', 'unet_convlstm', 'sits_scd', 'timo']"
         )
 
 
-__all__ = ["TSViT", "UNetConvLSMT", "SitsSCD", "build_model"]
+__all__ = [
+    "TSViT",
+    "UNetConvLSMT",
+    "SitsSCD",
+    "TiMoGainModel",
+    "build_model",
+    "input_preprocessing",
+]

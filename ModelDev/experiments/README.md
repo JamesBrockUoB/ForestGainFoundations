@@ -72,6 +72,18 @@ All suites accept the training options `--epochs`, `--patience`, `--batch-size`,
 `--split-seed`, `--seed`/`--seeds`, `--loss-type hard|soft`, `--pos-weight W|auto` (BCE positive weight; the hardness suite and the `bce` grid of the losses suite use their own values) and `--eval-holdout`, and the tracking options `--group`,
 `--wandb-project`, `--output-dir`. Keep `--split-seed` fixed so seeds are the only variation within a configuration.
 
+## Pretrained model adapters
+
+The existing `benchmark` Optuna search remains limited to the three from-scratch architectures. Pretrained models use
+the same gain dataset, Lightning task, loss, validation metrics, and checkpoint evaluation, but their inputs and
+encoder setup are model-specific.
+
+TiMo is the first adapter and is S2-only. Follow `foundation_models/README.md` to prepare its official source checkout
+and pretrained checkpoint. For a one-configuration run, pass `--model timo --sources s2 --timo_root PATH
+--pretrained_checkpoint PATH`; `data-sources --model timo` is restricted to that S2 input. The encoder is frozen by
+default; `train.py --no-freeze_encoder` enables full encoder fine-tuning. TiMo is available to the non-Optuna suites,
+but is intentionally excluded from the architecture-search benchmark.
+
 ### benchmark
 
 Optuna TPE (multivariate, constant liar) per architecture on S1 + S2 with the `bce_focal_tversky` loss. The objective

@@ -33,6 +33,9 @@ class GainDetectionTask(pl.LightningModule):
         indices: (
             tuple[str, ...] | None
         ) = None,  # which spectral indices to use for training (None = just the raw bands)
+        timo_root: str | None = None,
+        pretrained_checkpoint: str | None = None,
+        freeze_encoder: bool = True,
         **model_kwargs,
     ):
         super().__init__()
@@ -56,6 +59,9 @@ class GainDetectionTask(pl.LightningModule):
             model_type=model_type,
             in_channels=in_channels,
             img_size=img_size,
+            timo_root=timo_root,
+            pretrained_checkpoint=pretrained_checkpoint,
+            freeze_encoder=freeze_encoder,
             **model_kwargs,
         )
         self.criterion = SegmentationLoss(loss_cfg)
