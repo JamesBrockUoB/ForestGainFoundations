@@ -62,15 +62,16 @@ def parse_args(argv=None):
     g.add_argument(
         "--model_type",
         default="tsvit",
-        choices=["sits_scd", "unet_convlstm", "tsvit", "timo", "anysat", "prithvi_eo2"],
-    )
-    g.add_argument(
-        "--model_root",
-        help="Path to the model's official source checkout (TiMo, AnySat, or TerraTorch).",
+        choices=["sits_scd", "unet_convlstm", "tsvit", "timo", "anysat", "prithvi_eo2", "presto", "terramind", "skysensepp"],
     )
     g.add_argument(
         "--pretrained_checkpoint",
-        help="Path to the model's downloaded pretrained weights.",
+        "--checkpoint",
+        dest="pretrained_checkpoint",
+        help=(
+            "Local pretrained encoder checkpoint. Pass this for adapters that require downloaded weights; "
+            "omit it when the official library loader supplies the weights."
+        ),
     )
     g.add_argument(
         "--foundation_train_mode",
@@ -127,6 +128,18 @@ def parse_args(argv=None):
     g.add_argument("--weight_decay", type=float, default=1e-2)
     g.add_argument("--warmup_frac", type=float, default=0.05)
     g.add_argument("--epochs", type=int, default=100)
+    g.add_argument(
+        "--limit_train_batches",
+        type=float,
+        default=1.0,
+        help="Lightning train batches per epoch; use 1 for a smoke test, or 1.0 for the full loader.",
+    )
+    g.add_argument(
+        "--limit_val_batches",
+        type=float,
+        default=1.0,
+        help="Lightning validation batches per epoch; use 1 for a smoke test, or 1.0 for the full loader.",
+    )
     g.add_argument(
         "--patience", type=int, default=20, help="Early stop on val_ap (0 = never)."
     )
@@ -437,12 +450,6 @@ def train(args):
             raise SystemExit(
                 f"--crop_size for {args.model_type} must be divisible by {size_multiple}."
             )
-        if not args.model_root or not args.pretrained_checkpoint:
-            raise SystemExit(
-                f"{args.model_type} requires --model_root and --pretrained_checkpoint; see "
-                "ModelDev/foundation_models/README.md."
-            )
-
     train_dirs, val_dirs = split_tiles(
         args.data_dir, val_frac=args.val_frac, seed=args.split_seed
     )
@@ -566,7 +573,6 @@ def train(args):
         years=years,
         sources=sources,
         channel_names=train_ds.band_names,
-        model_root=args.model_root,
         pretrained_checkpoint=args.pretrained_checkpoint,
         foundation_train_mode=args.foundation_train_mode,
         **model_opts,
@@ -590,6 +596,8 @@ def train(args):
     (ckpt_dir / "args.json").write_text(json.dumps(config, indent=2))
     trainer = pl.Trainer(
         max_epochs=args.epochs,
+        limit_train_batches=args.limit_train_batches,
+        limit_val_batches=args.limit_val_batches,
         accelerator="auto",
         precision="32-true",
         gradient_clip_val=1.0,

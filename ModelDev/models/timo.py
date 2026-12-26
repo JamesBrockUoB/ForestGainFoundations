@@ -1,14 +1,13 @@
-"""TiMo encoder adapter for forest-gain segmentation.
-
-The upstream TiMo repository is loaded from a user-provided checkout so its
-implementation and pretrained checkpoint remain unmodified.
-"""
+"""TiMo encoder adapter for forest-gain segmentation."""
 
 from __future__ import annotations
 
 import importlib
 import sys
-import warnings
+import shutil
+import tarfile
+import tempfile
+import urllib.request
 from pathlib import Path
 
 import torch
@@ -16,6 +15,27 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 TIMO_BANDS = ("B2", "B3", "B4", "B5", "B6", "B7", "B8", "B8A", "B11", "B12")
+
+
+def _ensure_timo_source() -> Path:
+    """Fetch the official source into the torch cache; never require a clone."""
+    cache = Path(torch.hub.get_dir()) / "forestgain" / "timo-main"
+    segmentation = cache / "segmentation"
+    if not (segmentation / "TiMo.py").is_file():
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="forestgain-timo-") as tmp:
+            archive = Path(tmp) / "timo.tar.gz"
+            urllib.request.urlretrieve(
+                "https://github.com/MiliLab/TiMo/archive/refs/heads/main.tar.gz",
+                archive,
+            )
+            with tarfile.open(archive) as tar:
+                tar.extractall(tmp, filter="data")
+            extracted = next(Path(tmp).glob("TiMo-*"))
+            if cache.exists():
+                shutil.rmtree(cache)
+            shutil.copytree(extracted, cache)
+    return segmentation
 
 
 class TiMoGainModel(nn.Module):
@@ -30,7 +50,6 @@ class TiMoGainModel(nn.Module):
         in_channels: int,
         img_size: int,
         channel_names: tuple[str, ...],
-        model_root: str | Path | None,
         pretrained_checkpoint: str | Path | None,
         foundation_train_mode: str = "frozen",
     ):
@@ -50,24 +69,24 @@ class TiMoGainModel(nn.Module):
             )
         if img_size % 32:
             raise ValueError(f"TiMo image size must be divisible by 32, got {img_size}.")
-        if model_root is None:
-            raise ValueError("TiMo requires --model_root pointing to the official TiMo checkout.")
         if pretrained_checkpoint is None:
-            raise ValueError("TiMo requires --pretrained_checkpoint with the downloaded pretrained weights.")
-
-        model_root = Path(model_root).expanduser().resolve()
-        segmentation_dir = model_root / "segmentation"
+            raise RuntimeError(
+                "TiMo has no released installable pretrained loader; provide "
+                "--pretrained_checkpoint for the official TiMo weights."
+            )
         checkpoint_path = Path(pretrained_checkpoint).expanduser().resolve()
-        if not (segmentation_dir / "TiMo.py").is_file():
-            raise FileNotFoundError(f"TiMo source not found under {segmentation_dir}")
         if not checkpoint_path.is_file():
-            raise FileNotFoundError(f"TiMo checkpoint not found: {checkpoint_path}")
+            raise FileNotFoundError(f"Pretrained checkpoint not found: {checkpoint_path}")
+
+        try:
+            importlib.import_module("TiMo")
+        except ImportError:
+            source_path = str(_ensure_timo_source())
+            if source_path not in sys.path:
+                sys.path.insert(0, source_path)
 
         # TiMo's official modules use imports relative to segmentation/ as
         # top-level imports (including the positional-embedding helper at runtime).
-        source_path = str(segmentation_dir)
-        if source_path not in sys.path:
-            sys.path.insert(0, source_path)
         timo_module = importlib.import_module("TiMo")
         decoder_module = importlib.import_module("upernet_mmseg_30")
         segmentation_module = importlib.import_module("SegFramework")

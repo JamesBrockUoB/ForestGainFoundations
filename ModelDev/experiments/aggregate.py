@@ -79,6 +79,7 @@ def write_confirmed_configs(best_per_model, by_variant, runs, group, path=CONFIR
             "weight_decay": cfg.get("weight_decay"),
             "loss_name": cfg.get("loss_name"),
             "model_opt": cfg.get("model_opt", []),
+            "pretrained_checkpoint": cfg.get("pretrained_checkpoint"),
             "batch_size": cfg.get("batch_size"),  # searched by the benchmark; read back by runs.tuned_config
             "seeds": sorted(r["seed"] for r in records if r.get("seed") is not None),
             "wandb_group": group,

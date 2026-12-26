@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import importlib.util
-import sys
 from pathlib import Path
 
 import torch
@@ -14,34 +12,19 @@ ANYSAT_S2_BANDS = ("B2", "B3", "B4", "B5", "B6", "B7", "B8", "B8A", "B11", "B12"
 ANYSAT_S1_BANDS = ("S1_VV", "S1_VH", "S1_VVVH")
 
 
-def _create_anysat(model_root: Path) -> nn.Module:
-    hubconf = model_root / "hubconf.py"
-    source_dir = model_root / "src"
-    if not hubconf.is_file() or not source_dir.is_dir():
-        raise FileNotFoundError(f"AnySat source not found under {model_root}")
-
-    saved_models = {
-        name: module
-        for name, module in tuple(sys.modules.items())
-        if name == "models" or name.startswith("models.")
-    }
-    for name in saved_models:
-        del sys.modules[name]
-    original_path = sys.path.copy()
+def _create_anysat(pretrained: bool) -> nn.Module:
     try:
-        sys.path[:0] = [str(source_dir), str(model_root)]
-        spec = importlib.util.spec_from_file_location("_forestgain_anysat_hubconf", hubconf)
-        if spec is None or spec.loader is None:
-            raise ImportError(f"Unable to load AnySat hubconf from {hubconf}")
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        return module.AnySat(model_size="base", flash_attn=False)
-    finally:
-        for name in tuple(sys.modules):
-            if name == "models" or name.startswith("models."):
-                del sys.modules[name]
-        sys.modules.update(saved_models)
-        sys.path[:] = original_path
+        return torch.hub.load(
+            "gastruc/anysat",
+            "anysat",
+            pretrained=pretrained,
+            flash_attn=False,
+            trust_repo=True,
+        )
+    except Exception as exc:
+        raise RuntimeError(
+            "AnySat could not be loaded through its official torch.hub entrypoint."
+        ) from exc
 
 
 class AnySatGainModel(nn.Module):
@@ -58,7 +41,6 @@ class AnySatGainModel(nn.Module):
         channel_names: tuple[str, ...],
         years: tuple[int, ...] | None,
         patch_size_m: int,
-        model_root: str | Path | None,
         pretrained_checkpoint: str | Path | None,
         foundation_train_mode: str = "frozen",
     ):
@@ -77,24 +59,14 @@ class AnySatGainModel(nn.Module):
             raise ValueError("foundation_train_mode must be frozen, last_stage, or full.")
         if patch_size_m < 10 or patch_size_m % 10:
             raise ValueError("AnySat patch_size_m must be a positive multiple of 10.")
-        if model_root is None:
-            raise ValueError("AnySat requires --model_root pointing to its official checkout.")
-        if pretrained_checkpoint is None:
-            raise ValueError("AnySat requires --pretrained_checkpoint with the pretrained weights.")
-
-        model_root = Path(model_root).expanduser().resolve()
-        checkpoint_path = Path(pretrained_checkpoint).expanduser().resolve()
-        if not checkpoint_path.is_file():
-            raise FileNotFoundError(f"AnySat checkpoint not found: {checkpoint_path}")
-
-        self.encoder = _create_anysat(model_root).model
-        checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
-        state_dict = (
-            checkpoint.get("state_dict", checkpoint)
-            if isinstance(checkpoint, dict)
-            else checkpoint
-        )
-        self.encoder.load_state_dict(state_dict, strict=True)
+        self.encoder = _create_anysat(pretrained_checkpoint is None).model
+        if pretrained_checkpoint is not None:
+            checkpoint_path = Path(pretrained_checkpoint).expanduser().resolve()
+            if not checkpoint_path.is_file():
+                raise FileNotFoundError(f"Pretrained checkpoint not found: {checkpoint_path}")
+            checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
+            state_dict = checkpoint.get("state_dict", checkpoint) if isinstance(checkpoint, dict) else checkpoint
+            self.encoder.load_state_dict(state_dict, strict=True)
 
         self.foundation_train_mode = foundation_train_mode
         self.years = tuple(years or ())

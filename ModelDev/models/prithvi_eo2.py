@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 
 import torch
@@ -14,17 +13,7 @@ HLS_BANDS = ("BLUE", "GREEN", "RED", "NIR_NARROW", "SWIR_1", "SWIR_2")
 PRITHVI_LAYERS = (5, 11, 17, 23)
 
 
-def _load_terratorch(model_root: str | Path | None, checkpoint_path: Path, timesteps: int):
-    if model_root is not None:
-        root = Path(model_root).expanduser().resolve()
-        if not (root / "terratorch").is_dir():
-            raise FileNotFoundError(f"TerraTorch source not found under {root}")
-        source_root = str(root)
-        if source_root not in sys.path:
-            sys.path.insert(0, source_root)
-    else:
-        raise ValueError("Prithvi-EO-2 requires --model_root pointing to the TerraTorch checkout.")
-
+def _load_terratorch(checkpoint_path: Path | None, timesteps: int):
     try:
         from terratorch.datasets import HLSBands
         from terratorch.models import EncoderDecoderFactory
@@ -40,7 +29,7 @@ def _load_terratorch(model_root: str | Path | None, checkpoint_path: Path, times
     except AttributeError as exc:
         raise RuntimeError("The installed TerraTorch version lacks expected HLS bands.") from exc
 
-    model = EncoderDecoderFactory().build_model(
+    model_kwargs = dict(
         task="segmentation",
         backbone="prithvi_eo_v2_300",
         decoder="UperNetDecoder",
@@ -49,12 +38,17 @@ def _load_terratorch(model_root: str | Path | None, checkpoint_path: Path, times
         backbone_pretrained=True,
         backbone_bands=band_values,
         backbone_num_frames=timesteps,
-        backbone_ckpt_path=str(checkpoint_path),
         necks=[
             {"name": "SelectIndices", "indices": list(PRITHVI_LAYERS)},
             {"name": "ReshapeTokensToImage"},
         ],
     )
+    if checkpoint_path is None:
+        model_kwargs["backbone_pretrained"] = True
+    else:
+        model_kwargs["backbone_pretrained"] = True
+        model_kwargs["backbone_ckpt_path"] = str(checkpoint_path)
+    model = EncoderDecoderFactory().build_model(**model_kwargs)
     return model, PRITHVI_V2_MEAN, PRITHVI_V2_STD
 
 
@@ -70,7 +64,6 @@ class PrithviEO2GainModel(nn.Module):
         in_channels: int,
         channel_names: tuple[str, ...],
         timesteps: int,
-        model_root: str | Path | None,
         pretrained_checkpoint: str | Path | None,
         foundation_train_mode: str = "frozen",
     ):
@@ -88,18 +81,13 @@ class PrithviEO2GainModel(nn.Module):
             )
         if foundation_train_mode not in ("frozen", "last_stage", "full"):
             raise ValueError("foundation_train_mode must be frozen, last_stage, or full.")
-        if pretrained_checkpoint is None:
-            raise ValueError(
-                "Prithvi-EO-2 requires --pretrained_checkpoint with the official weights."
-            )
-
-        checkpoint_path = Path(pretrained_checkpoint).expanduser().resolve()
-        if not checkpoint_path.is_file():
-            raise FileNotFoundError(f"Prithvi-EO-2 checkpoint not found: {checkpoint_path}")
+        checkpoint_path = Path(pretrained_checkpoint).expanduser().resolve() if pretrained_checkpoint else None
+        if checkpoint_path is not None and not checkpoint_path.is_file():
+            raise FileNotFoundError(f"Pretrained checkpoint not found: {checkpoint_path}")
         if timesteps < 1:
             raise ValueError("Prithvi-EO-2 requires at least one timestep.")
 
-        self.model, means, stds = _load_terratorch(model_root, checkpoint_path, timesteps)
+        self.model, means, stds = _load_terratorch(checkpoint_path, timesteps)
         self.register_buffer("normalization_mean", torch.tensor(means, dtype=torch.float32))
         self.register_buffer("normalization_std", torch.tensor(stds, dtype=torch.float32))
         self.register_buffer(

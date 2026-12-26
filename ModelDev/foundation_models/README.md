@@ -16,23 +16,15 @@ checkpoint is not included in this repository; download it from the official
 [TiMo repository](https://github.com/MiliLab/TiMo) using the link in its
 Pre-trained Checkpoints section.
 
-Use the upstream revision tested for this adapter:
-
-```bash
-git clone https://github.com/MiliLab/TiMo.git /path/to/TiMo
-git -C /path/to/TiMo checkout 7f2d81f6f821d9460f30c89792d0cd85f8f3129f
-```
-
-Run training from `ModelDev` and point to both the source checkout and the
-downloaded checkpoint. The full dataset channel stack can include S1 alongside
-S2; TiMo selects its required optical bands from it:
+Run training from the `ModelDev` directory. TiMo requires an explicit checkpoint
+argument; no checkpoint environment variable or local upstream checkout is
+needed:
 
 ```bash
 python train.py \
   --model_type timo \
   --sources s1 s2 \
-  --model_root /path/to/TiMo \
-  --pretrained_checkpoint /path/to/TiMo/checkpoint.pth \
+  --checkpoint /models/timo_checkpoint.pth \
   --foundation_train_mode frozen
 ```
 
@@ -44,12 +36,8 @@ the project's percentile-normalized values. Do not add derived-index channels.
 The model uses ordinal sequence positions as in the upstream segmentation
 implementation; selected frames must be sorted chronologically.
 
-Inputs must be square and have sides divisible by 32. The official TiMo
-implementation and its dependencies are imported from the external checkout;
-they are not copied or patched here. Install a PyTorch/timm/mmengine combination
-that supports that checkout in the active ForestGain environment. TiMo's
-attention helper uses the current CUDA device directly, so use a CUDA training
-process (single device or a setup that sets the active device correctly).
+Inputs must be square and have sides divisible by 32. TiMo's attention helper
+uses the current CUDA device directly, so use a CUDA training process.
 
 `--foundation_train_mode` supports:
 
@@ -57,40 +45,32 @@ process (single device or a setup that sets the active device correctly).
 - `last_stage`: train the encoder's final stage as well as the decoder/head.
 - `full`: fine-tune the entire encoder.
 
-The current optimizer uses one learning rate for trainable parameters. Record the upstream checkout
-revision and checkpoint SHA-256 with benchmark results:
-
-```bash
-git -C /path/to/TiMo rev-parse HEAD
-sha256sum /path/to/TiMo/checkpoint.pth
-```
+The current optimizer uses one learning rate for trainable parameters. Record
+the checkpoint SHA-256 with benchmark results.
 
 Additional model adapters should follow the same input/output contract while
 keeping their upstream encoder implementation, checkpoint, modality mapping,
 and normalization explicit and independently configurable.
 
+The supported S2 foundation models are `terramind`, `prithvi_eo2`, `presto`,
+`anysat`, `skysensepp`, and `timo`. Pass a local weight file with
+`--pretrained_checkpoint` (or its `--checkpoint` alias) when you have one.
+TerraMind, Prithvi, PRESTO, and AnySat can use their official library/default
+loader; SkySense++ and TiMo require downloaded weights.
+
+For SkySense++, use the S2 checkpoint named `skysenseapp_release_s2.pth`.
+
 ## AnySat (S1 and S2)
 
 AnySat's official released encoder provides dense per-pixel features and
-supports Sentinel-1 and Sentinel-2 time series. Clone the upstream repository
-and download its `AnySat.pth` checkpoint from the official Hugging Face model
-page:
-
-```bash
-git clone https://github.com/gastruc/AnySat.git /path/to/AnySat
-git -C /path/to/AnySat checkout 5f6f475e1a22ce5e3a56a5b18f4ed6d24eca2a4a
-```
-
-Download `AnySat.pth` from the official
-[AnySat Hugging Face model page](https://huggingface.co/g-astruc/AnySat).
-Train with S2 alone or with both modalities:
+supports Sentinel-1 and Sentinel-2 time series. The adapter calls its official
+PyTorch Hub entrypoint, which downloads and caches the default model. Train
+with S2 alone or with both modalities:
 
 ```bash
 python train.py \
   --model_type anysat \
   --sources s1 s2 \
-  --model_root /path/to/AnySat \
-  --pretrained_checkpoint /path/to/AnySat.pth \
   --model_opt patch_size_m=80 \
   --foundation_train_mode frozen
 ```
@@ -115,25 +95,13 @@ Prithvi-EO-2.0 is a multispectral temporal encoder pretrained on HLS optical
 imagery. Its adapter uses the pretrained six-band intersection with this
 dataset, in HLS order: B2, B3, B4, B8A, B11, B12. It uses TerraTorch's official
 Prithvi-EO-2.0-300M backbone and UPerNet decoder, with a binary output head.
-Install TerraTorch using the instructions in the official
-[TerraTorch repository](https://github.com/IBM/terratorch), and clone its source
-checkout:
-
-```bash
-git clone https://github.com/IBM/terratorch.git /path/to/terratorch
-git -C /path/to/terratorch checkout 1d45f7fcb3b4f70f84c918afefe96cabfad98434
-```
-
-Download the official `Prithvi_EO_V2_300M.pt` checkpoint from the
-[Prithvi-EO-2.0 Hugging Face collection](https://huggingface.co/ibm-nasa-geospatial)
-and train:
+Install TerraTorch from its official package instructions. The adapter uses
+TerraTorch's installed factory, which loads the default Prithvi weights:
 
 ```bash
 python train.py \
   --model_type prithvi_eo2 \
   --sources s2 \
-  --model_root /path/to/terratorch \
-  --pretrained_checkpoint /path/to/Prithvi_EO_V2_300M.pt \
   --foundation_train_mode frozen
 ```
 
@@ -150,10 +118,15 @@ Both adapters use `--foundation_train_mode` (`frozen`, `last_stage`, or `full`)
 and the same gain labels, splits, loss functions, metrics, and checkpoint
 evaluation as the existing benchmark models.
 
-Record source and weight revisions with each benchmark:
+The model type selects the official implementation. If a checkpoint is passed,
+it overrides the implementation's normal pretrained weights:
 
 ```bash
-git -C /path/to/AnySat rev-parse HEAD
-git -C /path/to/terratorch rev-parse HEAD
-sha256sum /path/to/AnySat.pth /path/to/Prithvi_EO_V2_300M.pt
+python train.py --model_type timo --checkpoint /path/to/checkpoint.pth
 ```
+
+AnySat is loaded through its official PyTorch Hub entrypoint and TerraTorch
+loads Prithvi through its installed registry. TiMo's official repository does
+not currently expose an installable pretrained loader, so TiMo requires an
+explicit checkpoint and its upstream segmentation modules available in the
+Python environment.

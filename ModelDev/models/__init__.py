@@ -4,12 +4,18 @@ from .tsvit import TSViT
 from .timo import TiMoGainModel
 from .anysat import AnySatGainModel
 from .prithvi_eo2 import PrithviEO2GainModel
+from .presto import PrestoGainModel
+from .terramind import TerraMindGainModel
+from .skysensepp import SkySensePPGainModel
 from .unet_convlstm import UNetConvLSMT
 
 FOUNDATION_MODELS = {
     "timo": TiMoGainModel,
     "anysat": AnySatGainModel,
     "prithvi_eo2": PrithviEO2GainModel,
+    "presto": PrestoGainModel,
+    "terramind": TerraMindGainModel,
+    "skysensepp": SkySensePPGainModel,
 }
 
 
@@ -38,7 +44,6 @@ def build_model(
     channel_names: tuple[str, ...] | None = None,
     years: tuple[int, ...] | None = None,
     timesteps: int | None = None,
-    model_root: str | None = None,
     pretrained_checkpoint: str | None = None,
     foundation_train_mode: str = "frozen",
     **kwargs,
@@ -77,8 +82,6 @@ def build_model(
             convs_per_block=kwargs.get("convs_per_block", 2),
         )
     elif model_type == "timo":
-        legacy_model_root = kwargs.pop("timo_root", None)
-        model_root = model_root or legacy_model_root
         legacy_freeze = kwargs.pop("freeze_encoder", None)
         if legacy_freeze is not None:
             foundation_train_mode = "frozen" if legacy_freeze else "full"
@@ -88,7 +91,6 @@ def build_model(
             in_channels=in_channels,
             img_size=img_size,
             channel_names=channel_names or (),
-            model_root=model_root,
             pretrained_checkpoint=pretrained_checkpoint,
             foundation_train_mode=foundation_train_mode,
         )
@@ -96,7 +98,6 @@ def build_model(
         return AnySatGainModel(
             in_channels=in_channels,
             channel_names=channel_names or (),
-            model_root=model_root,
             pretrained_checkpoint=pretrained_checkpoint,
             foundation_train_mode=foundation_train_mode,
             years=years,
@@ -107,15 +108,23 @@ def build_model(
             in_channels=in_channels,
             channel_names=channel_names or (),
             timesteps=timesteps or 1,
-            model_root=model_root,
             pretrained_checkpoint=pretrained_checkpoint,
             foundation_train_mode=foundation_train_mode,
         )
+    elif model_type == "presto":
+        return PrestoGainModel(in_channels=in_channels, channel_names=channel_names or (), years=years,
+                               pretrained_checkpoint=pretrained_checkpoint, foundation_train_mode=foundation_train_mode)
+    elif model_type == "terramind":
+        return TerraMindGainModel(in_channels=in_channels, channel_names=channel_names or (), timesteps=timesteps or 1,
+                                  pretrained_checkpoint=pretrained_checkpoint, foundation_train_mode=foundation_train_mode)
+    elif model_type == "skysensepp":
+        return SkySensePPGainModel(in_channels=in_channels, channel_names=channel_names or (),
+                                   pretrained_checkpoint=pretrained_checkpoint, foundation_train_mode=foundation_train_mode)
     else:
         raise ValueError(
             "Unknown model_type: "
             f"'{model_type}'. Supported options: "
-            "['tsvit', 'unet_convlstm', 'sits_scd', 'timo', 'anysat', 'prithvi_eo2']"
+            "['tsvit', 'unet_convlstm', 'sits_scd', 'timo', 'anysat', 'prithvi_eo2', 'presto', 'terramind', 'skysensepp']"
         )
 
 
@@ -126,6 +135,9 @@ __all__ = [
     "TiMoGainModel",
     "AnySatGainModel",
     "PrithviEO2GainModel",
+    "PrestoGainModel",
+    "TerraMindGainModel",
+    "SkySensePPGainModel",
     "build_model",
     "input_preprocessing",
     "required_channels",

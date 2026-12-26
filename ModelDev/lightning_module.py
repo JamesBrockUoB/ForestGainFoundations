@@ -34,7 +34,6 @@ class GainDetectionTask(pl.LightningModule):
             tuple[str, ...] | None
         ) = None,  # which spectral indices to use for training (None = just the raw bands)
         channel_names: tuple[str, ...] | None = None,
-        model_root: str | None = None,
         pretrained_checkpoint: str | None = None,
         foundation_train_mode: str = "frozen",
         **model_kwargs,
@@ -63,7 +62,6 @@ class GainDetectionTask(pl.LightningModule):
             channel_names=channel_names,
             years=self.years,
             timesteps=len(self.years),
-            model_root=model_root,
             pretrained_checkpoint=pretrained_checkpoint,
             foundation_train_mode=foundation_train_mode,
             **model_kwargs,

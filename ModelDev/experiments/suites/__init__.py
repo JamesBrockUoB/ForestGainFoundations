@@ -19,7 +19,7 @@ from . import (
     temporal,
 )
 
-MODELS = ("tsvit", "sits_scd", "unet_convlstm", "timo", "anysat", "prithvi_eo2")
+MODELS = ("tsvit", "sits_scd", "unet_convlstm", "timo", "anysat", "prithvi_eo2", "presto", "terramind", "skysensepp")
 SOURCES = ("s1", "s2", "alphaearth", "tessera")
 
 
@@ -46,8 +46,13 @@ class Suite:
 def _model_args(p):
     p.add_argument("--model", default="tsvit", choices=MODELS)
     p.add_argument("--sources", nargs="+", default=["s1", "s2"], choices=SOURCES)
-    p.add_argument("--model_root", default=None)
-    p.add_argument("--pretrained_checkpoint", default=None)
+    p.add_argument(
+        "--pretrained_checkpoint",
+        "--checkpoint",
+        dest="pretrained_checkpoint",
+        default=None,
+        help="Local foundation-model checkpoint passed through to each generated train.py command.",
+    )
     p.add_argument(
         "--foundation_train_mode",
         choices=["frozen", "last_stage", "full"],

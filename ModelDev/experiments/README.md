@@ -78,12 +78,25 @@ The existing `benchmark` Optuna search remains limited to the three from-scratch
 the same gain dataset, Lightning task, loss, validation metrics, and checkpoint evaluation, but their inputs and
 encoder setup are model-specific.
 
-TiMo, AnySat, and Prithvi-EO-2 are available as foundation-model adapters. Follow
-`foundation_models/README.md` to prepare their upstream checkouts and pretrained checkpoints. Each adapter declares
+TerraMind, Prithvi-EO-2, PRESTO, AnySat, SkySense++, and TiMo are available as foundation-model adapters. Follow
+`foundation_models/README.md` for the official libraries and weights. Each adapter declares
 the channels it requires and selects them by name from the full dataset stack. AnySat can additionally consume S1
-when it is present; Prithvi-EO-2 and TiMo use S2. `--foundation_train_mode` chooses `frozen`, `last_stage`, or `full`
+when it is present; the other adapters use S2. `--foundation_train_mode` chooses `frozen`, `last_stage`, or `full`
 encoder training. Foundation adapters are available to non-Optuna suites, but are intentionally excluded from the
 architecture-search benchmark.
+
+Checkpoint paths are ordinary command-line arguments and are copied into each generated manifest/run configuration;
+there are no checkpoint environment variables and ModelDev does not need to be installed from or pointed at an
+upstream model checkout. A confirmed model configuration also retains
+`pretrained_checkpoint`, so later suites can reuse the same path. For example:
+
+```bash
+python train.py --model_type skysensepp --sources s2 \
+  --checkpoint /models/skysenseapp_release_s2.pth
+
+python -m experiments data-sources --model skysensepp --sources s2 \
+  --checkpoint /models/skysenseapp_release_s2.pth --max-runs 1
+```
 
 ### benchmark
 

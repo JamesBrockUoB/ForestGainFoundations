@@ -11,7 +11,7 @@ from pathlib import Path
 from .defaults import FOUNDATION_MODELS, RADIOMETRIC_AUGMENT
 
 CONFIRMED_CONFIGS = "experiment_manifests/confirmed_configs.json"
-TUNED_KEYS = ("learning_rate", "weight_decay", "loss_name", "model_opt")
+TUNED_KEYS = ("learning_rate", "weight_decay", "loss_name", "model_opt", "pretrained_checkpoint")
 
 
 def _base(args: argparse.Namespace, model: str, sources: tuple[str, ...]) -> dict:
@@ -38,7 +38,6 @@ def _base(args: argparse.Namespace, model: str, sources: tuple[str, ...]) -> dic
     }
     if model in FOUNDATION_MODELS:
         row.update(
-            model_root=getattr(args, "model_root", None),
             pretrained_checkpoint=getattr(args, "pretrained_checkpoint", None),
             foundation_train_mode=getattr(args, "foundation_train_mode", "frozen"),
         )
