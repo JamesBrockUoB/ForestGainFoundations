@@ -21,12 +21,11 @@ SOURCE_SETS = (
 )
 
 BENCHMARK_MODELS = ("tsvit", "sits_scd", "unet_convlstm")
-FOUNDATION_MODELS = ("timo", "anysat", "prithvi_eo2", "presto", "terramind", "skysensepp")
+FOUNDATION_MODELS = ("timo", "anysat", "prithvi_eo2", "terramind", "skysensepp")
 FOUNDATION_REQUIRED_SOURCES = {
     "timo": ("s2",),
     "anysat": ("s2",),
     "prithvi_eo2": ("s2",),
-    "presto": ("s2",),
     "terramind": ("s2",),
     "skysensepp": ("s2",),
 }

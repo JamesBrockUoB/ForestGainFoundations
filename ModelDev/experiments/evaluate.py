@@ -28,7 +28,7 @@ def add_args(p: argparse.ArgumentParser) -> None:
     by_name.add_argument(
         "--model",
         default=None,
-        choices=("tsvit", "sits_scd", "unet_convlstm", "timo", "anysat", "prithvi_eo2", "presto", "terramind", "skysensepp"),
+        choices=("tsvit", "sits_scd", "unet_convlstm", "timo", "anysat", "prithvi_eo2", "terramind", "skysensepp"),
     )
     by_name.add_argument("--loss", default="bce_focal_tversky")
     by_name.add_argument(

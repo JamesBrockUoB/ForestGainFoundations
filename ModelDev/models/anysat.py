@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import torch
@@ -13,10 +14,45 @@ ANYSAT_S1_BANDS = ("S1_VV", "S1_VH", "S1_VVVH")
 
 
 def _create_anysat(pretrained: bool) -> nn.Module:
+    """Load AnySat while shielding its top-level ``models`` package.
+
+    AnySat's official Hub source imports ``models.networks`` from its own
+    ``src`` directory. ModelDev also has a top-level package called
+    ``models``, so the normal Hub call resolves that import to ModelDev and
+    fails before the upstream model is constructed.
+    """
+    saved_models_modules = {
+        name: module
+        for name, module in sys.modules.items()
+        if name == "models" or name.startswith("models.")
+    }
+    old_sys_path = list(sys.path)
     try:
+        # Resolve/download the official Hub checkout without executing it yet.
+        repo_dir = Path(torch.hub.get_dir()) / "gastruc_anysat_main"
+        if not repo_dir.is_dir():
+            get_cache = getattr(torch.hub, "_get_cache_or_reload", None)
+            if get_cache is None:
+                raise RuntimeError("This PyTorch version cannot resolve the AnySat Hub source.")
+            repo_dir = Path(
+                get_cache(
+                    "gastruc/anysat",
+                    force_reload=False,
+                    trust_repo=True,
+                    calling_fn="_create_anysat",
+                )
+            )
+
+        for name in list(sys.modules):
+            if name == "models" or name.startswith("models."):
+                del sys.modules[name]
+        # The upstream source uses both ``src.models`` and bare ``models``.
+        sys.path.insert(0, str(repo_dir / "src"))
+        sys.path.insert(0, str(repo_dir))
         return torch.hub.load(
-            "gastruc/anysat",
+            str(repo_dir),
             "anysat",
+            source="local",
             pretrained=pretrained,
             flash_attn=False,
             trust_repo=True,
@@ -25,6 +61,12 @@ def _create_anysat(pretrained: bool) -> nn.Module:
         raise RuntimeError(
             "AnySat could not be loaded through its official torch.hub entrypoint."
         ) from exc
+    finally:
+        for name in list(sys.modules):
+            if name == "models" or name.startswith("models."):
+                del sys.modules[name]
+        sys.path[:] = old_sys_path
+        sys.modules.update(saved_models_modules)
 
 
 class AnySatGainModel(nn.Module):

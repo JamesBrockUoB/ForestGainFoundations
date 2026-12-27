@@ -30,7 +30,7 @@ class SkySensePPGainModel(nn.Module):
     def __init__(self, in_channels, channel_names, pretrained_checkpoint=None, foundation_train_mode="frozen", **_):
         super().__init__()
         if not pretrained_checkpoint:
-            raise ValueError("SkySense++ requires --pretrained_checkpoint (use skysenseapp_release_s2.pth).")
+            raise ValueError("SkySense++ requires --pretrained_checkpoint (use skysensepp_release_s2.pth).")
         missing=[b for b in self.required_channels if b not in channel_names]
         if missing: raise ValueError(f"SkySense++ requires channels {missing}; available channels are {channel_names}.")
         try:

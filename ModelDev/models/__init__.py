@@ -4,7 +4,6 @@ from .tsvit import TSViT
 from .timo import TiMoGainModel
 from .anysat import AnySatGainModel
 from .prithvi_eo2 import PrithviEO2GainModel
-from .presto import PrestoGainModel
 from .terramind import TerraMindGainModel
 from .skysensepp import SkySensePPGainModel
 from .unet_convlstm import UNetConvLSMT
@@ -13,7 +12,6 @@ FOUNDATION_MODELS = {
     "timo": TiMoGainModel,
     "anysat": AnySatGainModel,
     "prithvi_eo2": PrithviEO2GainModel,
-    "presto": PrestoGainModel,
     "terramind": TerraMindGainModel,
     "skysensepp": SkySensePPGainModel,
 }
@@ -111,9 +109,6 @@ def build_model(
             pretrained_checkpoint=pretrained_checkpoint,
             foundation_train_mode=foundation_train_mode,
         )
-    elif model_type == "presto":
-        return PrestoGainModel(in_channels=in_channels, channel_names=channel_names or (), years=years,
-                               pretrained_checkpoint=pretrained_checkpoint, foundation_train_mode=foundation_train_mode)
     elif model_type == "terramind":
         return TerraMindGainModel(in_channels=in_channels, channel_names=channel_names or (), timesteps=timesteps or 1,
                                   pretrained_checkpoint=pretrained_checkpoint, foundation_train_mode=foundation_train_mode)
@@ -124,7 +119,7 @@ def build_model(
         raise ValueError(
             "Unknown model_type: "
             f"'{model_type}'. Supported options: "
-            "['tsvit', 'unet_convlstm', 'sits_scd', 'timo', 'anysat', 'prithvi_eo2', 'presto', 'terramind', 'skysensepp']"
+            "['tsvit', 'unet_convlstm', 'sits_scd', 'timo', 'anysat', 'prithvi_eo2', 'terramind', 'skysensepp']"
         )
 
 
@@ -135,7 +130,6 @@ __all__ = [
     "TiMoGainModel",
     "AnySatGainModel",
     "PrithviEO2GainModel",
-    "PrestoGainModel",
     "TerraMindGainModel",
     "SkySensePPGainModel",
     "build_model",

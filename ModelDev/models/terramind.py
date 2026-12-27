@@ -19,7 +19,12 @@ class TerraMindGainModel(nn.Module):
         if missing:
             raise ValueError(f"TerraMind requires channels {missing}; available channels are {channel_names}.")
         try:
-            import terramind  # registers TerraMind with TerraTorch
+            # Recent TerraTorch releases register TerraMind themselves. Older
+            # releases may expose the separate registration package instead.
+            try:
+                import terramind  # noqa: F401
+            except ImportError:
+                pass
             from terratorch.models import EncoderDecoderFactory
             from terratorch.datasets import HLSBands
         except ImportError as exc:
