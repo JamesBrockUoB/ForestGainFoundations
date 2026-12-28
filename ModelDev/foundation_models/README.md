@@ -53,10 +53,10 @@ keeping their upstream encoder implementation, checkpoint, modality mapping,
 and normalization explicit and independently configurable.
 
 The supported S2 foundation models are `terramind`, `prithvi_eo2`, `anysat`,
-`skysensepp`, and `timo`. Pass a local weight file with
+and `timo`. Pass a local weight file with
 `--pretrained_checkpoint` (or its `--checkpoint` alias) when you have one.
 TerraMind, Prithvi, and AnySat can use their official library/default loader;
-SkySense++ and TiMo require downloaded weights.
+TiMo requires downloaded weights.
 
 ModelDev dependencies are declared in `requirements.txt` and `pyproject.toml`.
 Install the platform-specific PyTorch build first, then run:
@@ -67,8 +67,6 @@ python -m pip install -r requirements.txt
 
 AnySat and TiMo fetch only their official source code into the Torch cache when
 the adapter is first loaded. They do not require an upstream checkout.
-
-For SkySense++, use the S2 checkpoint named `skysensepp_release_s2.pth`.
 
 ## Smoke tests
 
@@ -91,12 +89,6 @@ python train.py --model_type prithvi_eo2 --sources s2 \
 
 python train.py --model_type terramind --sources s2 \
   --checkpoint foundation_models/checkpoints/TerraMind_v1_base.pt \
-  --data_dir ../DataCollection/data/test_tiles \
-  --epochs 1 --patience 0 --batch_size 1 \
-  --limit_train_batches 1 --limit_val_batches 1 --skip_test_eval
-
-python train.py --model_type skysensepp --sources s2 \
-  --checkpoint foundation_models/checkpoints/skysensepp_release_s2.pth \
   --data_dir ../DataCollection/data/test_tiles \
   --epochs 1 --patience 0 --batch_size 1 \
   --limit_train_batches 1 --limit_val_batches 1 --skip_test_eval

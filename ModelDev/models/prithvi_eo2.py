@@ -18,6 +18,7 @@ def _load_terratorch(checkpoint_path: Path | None, timesteps: int):
         from terratorch.datasets import HLSBands
         from terratorch.models import EncoderDecoderFactory
         from terratorch.models.backbones.prithvi_vit import PRITHVI_V2_MEAN, PRITHVI_V2_STD
+        from terratorch.models.decoders.unet_decoder import UNetDecoder
     except ImportError as exc:
         raise ImportError(
             "Prithvi-EO-2 requires the official TerraTorch package; see "
@@ -29,12 +30,20 @@ def _load_terratorch(checkpoint_path: Path | None, timesteps: int):
     except AttributeError as exc:
         raise RuntimeError("The installed TerraTorch version lacks expected HLS bands.") from exc
 
+    # Prithvi returns one 1024-channel feature map per selected transformer
+    # stage. With multi-frame input TerraTorch's inferred channel metadata is
+    # multiplied by the frame count, although the selected feature tensors are
+    # still 1024 channels wide. Instantiate the native decoder with the actual
+    # feature layout rather than relying on that inferred metadata.
+    native_decoder = UNetDecoder(
+        embed_dim=[1024] * len(PRITHVI_LAYERS),
+        channels=[512, 256, 128, 64],
+    )
     model_kwargs = dict(
         task="segmentation",
         backbone="prithvi_eo_v2_300",
-        decoder="UperNetDecoder",
+        decoder=native_decoder,
         num_classes=1,
-        decoder_channels=256,
         backbone_pretrained=True,
         backbone_bands=band_values,
         backbone_num_frames=timesteps,
@@ -120,7 +129,12 @@ class PrithviEO2GainModel(nn.Module):
         x = F.interpolate(
             x.reshape(batch * timesteps, len(self.required_channels), height, width),
             size=target_size,
-            mode="area",
+            # MPS does not implement adaptive average pooling when the input
+            # dimensions are not divisible by the requested output dimensions.
+            # Bilinear interpolation is the equivalent supported fallback on
+            # Apple Silicon; CPU/CUDA retain area resampling for reflectance.
+            mode="bilinear" if x.device.type == "mps" else "area",
+            align_corners=False if x.device.type == "mps" else None,
         ).reshape(batch, timesteps, len(self.required_channels), *target_size)
         x = x * 10000.0
         mean = self.normalization_mean.to(dtype=x.dtype, device=x.device).view(

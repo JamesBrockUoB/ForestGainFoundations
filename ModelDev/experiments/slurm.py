@@ -27,7 +27,6 @@ LARGE_MODELS = {
     "anysat",
     "prithvi_eo2",
     "terramind",
-    "skysensepp",
 }  # foundation backbones and recurrent models need more host memory; tsvit is fine at 32G
 
 

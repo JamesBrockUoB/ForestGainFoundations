@@ -15,12 +15,10 @@ numpy
 pyproj
 ee
 peft
+ftfy
 terratorch
 timm
 einops
-mmengine
-mmcv-lite
-mmsegmentation
 streamlit
 streamlit-folium
 pytest

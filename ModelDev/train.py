@@ -62,7 +62,7 @@ def parse_args(argv=None):
     g.add_argument(
         "--model_type",
         default="tsvit",
-        choices=["sits_scd", "unet_convlstm", "tsvit", "timo", "anysat", "prithvi_eo2", "terramind", "skysensepp"],
+        choices=["sits_scd", "unet_convlstm", "tsvit", "timo", "anysat", "prithvi_eo2", "terramind"],
     )
     g.add_argument(
         "--pretrained_checkpoint",

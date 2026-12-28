@@ -27,8 +27,11 @@ fi
 OS_NAME="$(uname -s)"
 
 install_mac() {
-    echo "== Detected macOS: installing plain torch/torchvision/torchaudio =="
-    $PIP install $PIP_FLAGS torch torchvision torchaudio
+    echo "== Detected macOS: installing pinned torch/torchvision/torchaudio =="
+    $PIP install $PIP_FLAGS \
+        "torch==2.11.0" \
+        "torchvision==0.26.0" \
+        "torchaudio==2.11.0"
 }
 
 install_linux() {
