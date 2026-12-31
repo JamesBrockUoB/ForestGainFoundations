@@ -12,6 +12,7 @@ from datasets import MultiTemporalGainDataset
 from eval import evaluate_checkpoint, generate_gain_map
 from losses import pixel_weights
 from metrics import summarise
+from models import input_preprocessing
 
 
 def checkpoint_sources(ckpt) -> tuple[str, ...]:
@@ -29,6 +30,13 @@ def checkpoint_years(ckpt):
     )
     years = hp.get("years")
     return tuple(years) if years else None
+
+
+def checkpoint_input_preprocessing(ckpt):
+    hp = torch.load(ckpt, map_location="cpu", weights_only=False).get(
+        "hyper_parameters", {}
+    )
+    return input_preprocessing(hp.get("model_type", "sits_scd"))
 
 
 def source_slice(sources, name):
@@ -315,7 +323,11 @@ def main(
 
     print(f"\n=== Step 2: Generating Gain Maps and Plots ({len(tile_dirs)} tiles) ===")
     ds = MultiTemporalGainDataset(
-        tile_dirs, sources=sources, crop_size=crop_size, years=checkpoint_years(ckpt)
+        tile_dirs,
+        sources=sources,
+        crop_size=crop_size,
+        years=checkpoint_years(ckpt),
+        input_preprocessing=checkpoint_input_preprocessing(ckpt),
     )
 
     diagram_indices = set(

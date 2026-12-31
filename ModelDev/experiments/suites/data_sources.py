@@ -5,7 +5,7 @@ from __future__ import annotations
 import statistics
 import sys
 
-from ..defaults import SOURCE_SETS
+from ..defaults import FOUNDATION_REQUIRED_SOURCES, SOURCE_SETS
 from ..runs import _base, tuned_config
 from ..selection import ranked_groups
 
@@ -60,6 +60,17 @@ def build(args) -> list[dict]:
             file=sys.stderr,
         )
     sets = top_source_sets(args) if args.top_sources_from else list(SOURCE_SETS)
+    required_sources = FOUNDATION_REQUIRED_SOURCES.get(args.model, ())
+    if required_sources:
+        sets = [
+            sources
+            for sources in sets
+            if all(required in sources for required in required_sources)
+        ]
+        if not sets:
+            raise SystemExit(
+                f"{args.model} needs sources {required_sources} in the selected combinations."
+            )
     if args.source_index is not None:
         if not 0 <= args.source_index < len(sets):
             raise SystemExit(f"--source-index must be 0-{len(sets) - 1}")

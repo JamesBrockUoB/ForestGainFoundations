@@ -289,6 +289,7 @@ class MultiTemporalGainDataset(Dataset):
         contrast_sigma: float = RADIOMETRIC_AUGMENT["contrast_sigma"],
         s2_noise_sigma: float = RADIOMETRIC_AUGMENT["s2_noise_sigma"],
         s1_noise_db: float = RADIOMETRIC_AUGMENT["s1_noise_db"],
+        input_preprocessing: str = "project",
     ):
         """
         indices: derived spectral indices appended as extra channels ("idx_<name>"), see INDEX_NAMES. Computed after
@@ -308,6 +309,7 @@ class MultiTemporalGainDataset(Dataset):
         contrast_sigma: S2 contrast jitter around each band's mean over valid pixels; one factor for all bands and frames.
         s2_noise_sigma: Gaussian noise on S2 reflectance (0-1 units), independent per pixel, band and frame.
         s1_noise_db: Gaussian noise on S1 VV / VH in dB; the VVVH channel (VH - VV) is kept consistent with it.
+        input_preprocessing: "project" applies project percentile normalization; "physical" preserves input units.
         All three are only used when augment=True; 0 turns one off.
         All cleaning runs on the full tile (confidence step, then removal, then filling), before crop/augmentation.
         """
@@ -322,6 +324,8 @@ class MultiTemporalGainDataset(Dataset):
         invalid_sources = set(sources) - SOURCES.keys()
         if invalid_sources:
             raise ValueError(f"Unknown sources: {invalid_sources}")
+        if input_preprocessing not in ("project", "physical"):
+            raise ValueError(f"Unknown input preprocessing: {input_preprocessing!r}")
 
         self.tile_dirs = sorted(tile_dirs)
         self.years = tuple(YEARS if years is None else sorted(years))
@@ -331,6 +335,7 @@ class MultiTemporalGainDataset(Dataset):
                 f"years must be a non-empty subset of {tuple(YEARS)}, got {years}"
             )
         self.sources = sources
+        self.input_preprocessing = input_preprocessing
         self.label_file = os.environ.get("FG_LABEL_FILE", "gain_confidence.tif")
         self.augment = augment
         self.crop_size = crop_size
@@ -554,7 +559,12 @@ class MultiTemporalGainDataset(Dataset):
                 [pixels, compute_indices(pixels, self._index_plan, self.indices)],
                 axis=1,
             )
-        pixels = normalize(pixels, self.band_names)
+        if self.input_preprocessing == "physical":
+            pixels = np.nan_to_num(pixels, nan=0.0, posinf=0.0, neginf=0.0).astype(
+                np.float32, copy=False
+            )
+        else:
+            pixels = normalize(pixels, self.band_names)
 
         return {
             "pixels": torch.from_numpy(np.ascontiguousarray(pixels)).float(),

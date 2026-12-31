@@ -8,6 +8,7 @@ from datasets import MultiTemporalGainDataset
 from lightning_module import GainDetectionTask
 from losses import pixel_weights
 from metrics import BoundaryAccumulator, summarise
+from models import input_preprocessing
 from torch.utils.data import DataLoader
 from utils import get_device
 
@@ -66,6 +67,10 @@ def _checkpoint_years(task):
 def _checkpoint_indices(task) -> tuple[str, ...]:
     """Derived spectral indices the checkpoint was trained with (old checkpoints = none)."""
     return tuple(task.hparams.get("indices") or ())
+
+
+def _checkpoint_input_preprocessing(task) -> str:
+    return input_preprocessing(task.hparams.get("model_type", "sits_scd"))
 
 
 def _check_channels(task, ds) -> None:
@@ -175,6 +180,7 @@ def evaluate_checkpoint(
         sources=sources,
         years=_checkpoint_years(task),
         indices=indices,
+        input_preprocessing=_checkpoint_input_preprocessing(task),
         crop_size=crop_size,
         min_gain_px=min_gain_px,
         fill_holes_px=fill_holes_px,
@@ -259,6 +265,7 @@ def generate_gain_map(
         sources=_checkpoint_sources(task),
         years=_checkpoint_years(task),
         indices=_checkpoint_indices(task),
+        input_preprocessing=_checkpoint_input_preprocessing(task),
         crop_size=crop_size,
     )
     _check_channels(task, ds)

@@ -14,6 +14,7 @@ from experiments.defaults import RADIOMETRIC_AUGMENT
 from lightning_module import GainDetectionTask
 from losses import LOSS_NAMES, REWEIGHTS, LossConfig, parse_value
 from losses.config import HardnessConfig
+from models import input_preprocessing, input_size_multiple, required_channels
 from pytorch_lightning.callbacks import (
     EarlyStopping,
     LearningRateMonitor,
@@ -59,7 +60,24 @@ def parse_args(argv=None):
 
     g = p.add_argument_group("model")
     g.add_argument(
-        "--model_type", default="tsvit", choices=["sits_scd", "unet_convlstm", "tsvit"]
+        "--model_type",
+        default="tsvit",
+        choices=["sits_scd", "unet_convlstm", "tsvit", "timo", "anysat", "prithvi_eo2", "terramind"],
+    )
+    g.add_argument(
+        "--pretrained_checkpoint",
+        "--checkpoint",
+        dest="pretrained_checkpoint",
+        help=(
+            "Local pretrained encoder checkpoint. Pass this for adapters that require downloaded weights; "
+            "omit it when the official library loader supplies the weights."
+        ),
+    )
+    g.add_argument(
+        "--foundation_train_mode",
+        choices=["frozen", "last_stage", "full"],
+        default="frozen",
+        help="Foundation-model training extent: freeze encoder, train final stage, or fine-tune all stages.",
     )
     g.add_argument(
         "--model_opt",
@@ -110,6 +128,18 @@ def parse_args(argv=None):
     g.add_argument("--weight_decay", type=float, default=1e-2)
     g.add_argument("--warmup_frac", type=float, default=0.05)
     g.add_argument("--epochs", type=int, default=100)
+    g.add_argument(
+        "--limit_train_batches",
+        type=float,
+        default=1.0,
+        help="Lightning train batches per epoch; use 1 for a smoke test, or 1.0 for the full loader.",
+    )
+    g.add_argument(
+        "--limit_val_batches",
+        type=float,
+        default=1.0,
+        help="Lightning validation batches per epoch; use 1 for a smoke test, or 1.0 for the full loader.",
+    )
     g.add_argument(
         "--patience", type=int, default=20, help="Early stop on val_ap (0 = never)."
     )
@@ -404,7 +434,22 @@ def train(args):
     sources = tuple(args.sources)
     years = tuple(sorted(args.years)) if args.years else None
     indices = tuple(args.indices) if args.indices else ()
-
+    model_channels = required_channels(args.model_type)
+    if model_channels:
+        available_channels = tuple(
+            band for source in sources for band in SOURCES[source][1]
+        ) + tuple(f"idx_{name}" for name in indices)
+        missing_channels = [b for b in model_channels if b not in available_channels]
+        if missing_channels:
+            raise SystemExit(
+                f"{args.model_type} requires channels {missing_channels}; "
+                f"the selected dataset sources provide {available_channels}."
+            )
+        size_multiple = input_size_multiple(args.model_type)
+        if args.crop_size and args.crop_size % size_multiple:
+            raise SystemExit(
+                f"--crop_size for {args.model_type} must be divisible by {size_multiple}."
+            )
     train_dirs, val_dirs = split_tiles(
         args.data_dir, val_frac=args.val_frac, seed=args.split_seed
     )
@@ -478,6 +523,7 @@ def train(args):
         conf_harden=args.conf_harden,
         years=years,
         indices=indices,
+        input_preprocessing=input_preprocessing(args.model_type),
     )
     val_cleaning = (
         dict(
@@ -495,6 +541,7 @@ def train(args):
         crop_size=None,
         years=years,
         indices=indices,
+        input_preprocessing=input_preprocessing(args.model_type),
         **val_cleaning,
     )
 
@@ -525,6 +572,9 @@ def train(args):
         loss=loss_cfg.to_dict(),
         years=years,
         sources=sources,
+        channel_names=train_ds.band_names,
+        pretrained_checkpoint=args.pretrained_checkpoint,
+        foundation_train_mode=args.foundation_train_mode,
         **model_opts,
     )
 
@@ -546,6 +596,8 @@ def train(args):
     (ckpt_dir / "args.json").write_text(json.dumps(config, indent=2))
     trainer = pl.Trainer(
         max_epochs=args.epochs,
+        limit_train_batches=args.limit_train_batches,
+        limit_val_batches=args.limit_val_batches,
         accelerator="auto",
         precision="32-true",
         gradient_clip_val=1.0,
